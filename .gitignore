@@ -1,0 +1,7 @@
+/var/
+/config.toml
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/

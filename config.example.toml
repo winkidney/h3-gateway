@@ -1,0 +1,25 @@
+# Copy to config.toml. Every key is optional; these are the defaults, except token_file and [colab] tool.
+
+[server]
+port = 8290                 # http://127.0.0.1:<port>; it never listens anywhere else
+data = "var"                # engine, weights and tasks; relative to this file
+# token_file = "~/somewhere/api-token"   # share another gateway's key; without it one is made in `data`
+keep_days = 7               # finished tasks and their videos are deleted after this
+wait_minutes = 90           # a task that no machine could take for this long fails
+crf = 10                    # quality of the video (lower is better): callers take the frames apart
+
+[local]                     # this computer's NVIDIA card, with tela
+enabled = true
+model = "int8"              # or "int4": 9 GB smaller to download
+reuse = ["~/Models/shared"] # weights already here are checked and read, never changed
+free_vram_mib = 4500        # a clip starts only with this much free …
+max_gpu_percent = 30        # … and the card less busy than this over the last 10 seconds …
+free_ram_mib = 8192         # … and this much memory available
+clip_minutes = 120          # a clip that takes longer is stopped
+spark = false               # tela's sparse attention: faster on long clips, slightly different pictures
+
+[colab]                     # one Colab machine, through colabctl.py
+enabled = false
+# tool = "~/colab/tools/colabctl.py"
+gpus = ["L4", "T4"]         # asked for in this order
+clip_minutes = 120
