@@ -3,6 +3,8 @@ name = "h3-gateway"
 version = "0.1.0"
 description = "MiniMax H3 for local programs: one V2 API over a Colab machine, a Mac and this computer's GPU"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["pillow>=11"]
 
 [project.scripts]

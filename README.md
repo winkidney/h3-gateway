@@ -124,3 +124,7 @@ make local-install
 - **断线**：Mac 或 Colab 断线后继续重连同一条任务；确认它没了才重新排队。
 - **等不到机器**：连续 `wait_minutes` 分钟没有任何机器能接，排队的任务才算失败。
 - **排查**：任务文件在 `var/tasks/<task_id>/`；日志看 `journalctl --user -u h3-gateway` 和 `-u h3-gateway-colab`；Mac 上看 `~/h3-gateway/tasks/` 和 `setup.log`。
+
+## 许可
+
+本项目代码用 [MIT](LICENSE)。安装时下载的引擎和权重不在其中，各按自己的许可；MiniMax H3 权重用 [MiniMax H3 社区许可](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE)，不适用于美国、欧盟、英国和韩国，公开发布的片子要标明由 AI 生成。
