@@ -1,10 +1,11 @@
-"""One tela run, in a systemd unit of its own, so that it outlives a restart of the gateway.
+"""One run of an engine, in a process of its own, so that it outlives a restart of the gateway. Used on the Mac too.
 
     python -m h3_gateway.job FOLDER      FOLDER/job.json holds argv, env and limit
 
 started.json is made first and only once: whoever makes it owns the run. exit.json is written last.
 """
 
+import fcntl
 import os
 import subprocess
 import sys
@@ -26,12 +27,20 @@ def claim(folder):
 def main():
     folder = Path(sys.argv[1])
     job, began = files.read(folder / "job.json"), time.time()
-    if not job or not claim(folder):
+    if not job:
         return
-    with open(folder / "tela.log", "ab") as log:
+    # Held as long as this process or the engine lives; without systemd it is how others see that.
+    alive = open(folder / "alive.lock", "a")
+    try:
+        fcntl.flock(alive, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    if not claim(folder):
+        return
+    with open(folder / "engine.log", "ab") as log:
         try:
             code = subprocess.run(job["argv"], env=os.environ | job["env"], stdin=subprocess.DEVNULL, stdout=log,
-                                  stderr=log, cwd=folder, timeout=job["limit"], check=False).returncode
+                                  stderr=log, cwd=folder, pass_fds=(alive.fileno(),), timeout=job["limit"], check=False).returncode
             error = None
         except subprocess.TimeoutExpired:
             code, error = None, f"stopped after {job['limit'] // 60} minutes"

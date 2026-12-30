@@ -27,7 +27,7 @@ SECONDS = range(3, 16)  # MiniMax starts at 4
 SHORT_SIDE = {"480P": 480, "768P": 768}
 RATIOS = {"21:9": 21 / 9, "16:9": 16 / 9, "4:3": 4 / 3, "1:1": 1, "3:4": 3 / 4, "9:16": 9 / 16}
 KINDS = {400: "bad_request_error", 401: "authorized_error", 402: "insufficient_balance_error", 404: "not_found_error",
-         413: "bad_request_error", 429: "rate_limit_error", 500: "server_error"}
+         403: "authorized_error", 413: "bad_request_error", 429: "rate_limit_error", 500: "server_error"}
 
 
 class Refuse(Exception):
@@ -187,6 +187,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.refuse(500, "internal error")
 
     def signed(self):
+        """Without a key set up, whatever is sent as one is fine: programs that insist on a key can send any text."""
+        if self.server.token is None:
+            return
         if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), b"Bearer " + self.server.token.encode()):
             raise Refuse(401, "login fail: send this service's key as Authorization: Bearer <key>")
 
@@ -200,6 +203,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.signed()
         if self.path != "/v2/video_generation":
             raise Refuse(404, "no such path")
+        # A web page the user has open may send here without being able to read the answer; a clip costs units all the
+        # same. A page's request names its origin, and cannot have this content type without asking first.
+        if self.headers.get("Origin") not in (None, *(f"http://{host}" for host in self.server.hosts)):
+            raise Refuse(403, "web pages cannot use this service")
+        if self.headers.get_content_type() != "application/json":
+            raise Refuse(400, "invalid params, send the body as Content-Type: application/json")
         size = self.headers.get("Content-Length", "")
         if not re.fullmatch(r"[0-9]{1,12}", size) or int(size) > MAX_BODY:
             raise Refuse(413, "invalid params, the body needs a length of at most 64 MB")
@@ -247,7 +256,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             shutil.copyfileobj(stream, self.wfile)
 
 
-def server(port, tasks, scheduler, token):
+def server(port, tasks, scheduler, token=None):
+    """`token` is the key callers have to send; None asks for none."""
     made = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     made.daemon_threads = True
     made.tasks, made.scheduler, made.token = tasks, scheduler, token

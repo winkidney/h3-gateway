@@ -41,8 +41,10 @@ def model_urls(item):
     for base in MODEL_SOURCES:
         # ModelScope mirrors the same repositories under its own commit ids, without tags. Size and SHA-256 still
         # decide what is kept, so a changed file there fails and the next source is asked.
-        revision = "master" if "modelscope" in base else item["revision"]
-        urls.append(f"{base}/{item['repo']}/resolve/{revision}/{item['file']}")
+        revision, repo = item["revision"], item["repo"]
+        if "modelscope" in base:
+            revision, repo = "master", item.get("modelscope", repo)  # some owners have another name there
+        urls.append(f"{base}/{repo}/resolve/{revision}/{item['file']}")
     return urls
 
 

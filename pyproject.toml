@@ -1,7 +1,7 @@
 [project]
 name = "h3-gateway"
 version = "0.1.0"
-description = "MiniMax H3 for local programs: one V2 API over this computer's GPU and a Colab machine"
+description = "MiniMax H3 for local programs: one V2 API over a Colab machine, a Mac and this computer's GPU"
 requires-python = ">=3.12"
 dependencies = ["pillow>=11"]
 

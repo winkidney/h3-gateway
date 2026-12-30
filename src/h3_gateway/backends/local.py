@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import files, job
 from ..engines.tela import Tela
-from .base import Failed, Lost
+from .base import WAIT, Failed, Lost
 
 WINDOW = 10  # seconds the card has to be idle
 
@@ -32,21 +32,24 @@ def card():
 
 
 class Local:
-    name = "local"
+    name, title = "local", "this computer"
 
     def __init__(self, cfg, card=card, memory=memory):
         self.cfg, self.crf, self.card, self.memory = cfg["local"], cfg["server"]["crf"], card, memory
-        self.tela = Tela(cfg)
+        self.tela, self.key = Tela(cfg), f"local:{self.cfg['model']}"
+        self.keys = [self.key]
         self.trouble = self.tela.problem() if self.cfg["enabled"] else "it is switched off"
         self.seen = collections.deque()
-        self.busy_since, self.why, self.checking = None, "", False
-
-    @property
-    def key(self):
-        return f"local:{self.cfg['model']}"
+        self.why, self.checking = "", False
 
     def usable(self):
         return not self.trouble and self.tela.ready()
+
+    def refuses(self):
+        return None
+
+    def offer(self, kinds):
+        return self.key if self.look() else WAIT if self.checking else None
 
     def look(self):
         """Take one sample. Returns whether a clip may start now; `why` says why not."""
@@ -68,16 +71,10 @@ class Local:
             elif (free := self.memory()) < self.cfg["free_ram_mib"]:
                 self.why = f"only {free} MiB of memory is available"
             else:
-                self.busy_since = None
                 self.checking = now - self.seen[0][0] < WINDOW * 0.7
                 self.why = "still checking that the card is idle" if self.checking else ""
                 return not self.checking
-        if self.busy_since is None:
-            self.busy_since = now
         return False
-
-    def busy_for(self):
-        return time.monotonic() - self.busy_since if self.busy_since is not None else 0
 
     # ---------- one clip ----------
 
@@ -130,7 +127,7 @@ class Local:
     @staticmethod
     def last_words(folder):
         try:
-            lines = (folder / "tela.log").read_text(encoding="utf-8", errors="replace").splitlines()
+            lines = (folder / "engine.log").read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             return "no log"
         return " ".join(x.strip() for x in lines[-6:] if x.strip())[-600:] or "nothing in its log"

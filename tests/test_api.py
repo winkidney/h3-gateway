@@ -81,7 +81,7 @@ class Http(unittest.TestCase):
 
     def ask(self, path, body=None, key=KEY, **headers):
         sent = urllib.request.Request(self.base + path, data=None if body is None else json.dumps(body).encode(),
-                                      headers={"Authorization": "Bearer " + key} | headers)
+                                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"} | headers)
         try:
             with DIRECT.open(sent, timeout=5) as reply:
                 data = reply.read()
@@ -116,6 +116,20 @@ class Http(unittest.TestCase):
         self.refusal = api.Refuse(402, "insufficient balance")
         code, told = self.ask("/v2/video_generation", body)
         self.assertEqual((code, told["error"]["type"]), (402, "insufficient_balance_error"))
+        self.assertEqual(self.tasks.rows, {})
+
+    def test_no_key_by_default(self):
+        self.server.token = None
+        for key in ("anything", ""):
+            code, made = self.ask("/v2/video_generation", request("first_frame"), key=key)
+            self.assertEqual((code, self.ask("/v2/query/video_generation/" + made["task_id"], key=key)[0]), (200, 200))
+
+    def test_web_pages_cannot_start_clips(self):
+        self.server.token = None
+        body = request("first_frame")
+        self.assertEqual(self.ask("/v2/video_generation", body, Origin="https://evil.example")[0], 403)
+        self.assertEqual(self.ask("/v2/video_generation", body, Origin="null")[0], 403)
+        self.assertEqual(self.ask("/v2/video_generation", body, **{"Content-Type": "text/plain"})[0], 400)
         self.assertEqual(self.tasks.rows, {})
 
     def test_a_refusal_reaches_a_caller_that_still_sends(self):

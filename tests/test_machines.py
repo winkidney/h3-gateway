@@ -1,6 +1,8 @@
-"""Scheduling, both machines, and restarts. The clips run in real systemd user units; tela and colabctl.py are made up."""
+"""Scheduling, every machine, and restarts. Clips run in real systemd user units, or as on the Mac; tela, the Mac's engine
+and Colab are made up."""
 
 import json
+import os
 import signal
 import socket
 import subprocess
@@ -15,17 +17,18 @@ from unittest import mock
 import fakes
 from test_api import DIRECT, request
 
-from h3_gateway import api, cli, config, fetch, files, job, scheduler
-from h3_gateway.backends import colab, local
+from h3_gateway import api, cli, config, fetch, files, job, scheduler, ssh_setup
+from h3_gateway.backends import colab, local, ssh
 from h3_gateway.backends.colab import Colab, graph
 from h3_gateway.backends.local import Local
+from h3_gateway.backends.ssh import Ssh
 from h3_gateway.engines.tela import Tela, knots
 from h3_gateway.scheduler import ATTEMPTS, Scheduler
 from h3_gateway.tasks import Tasks
 
 
 class Case(unittest.TestCase):
-    installed, change = True, {}
+    installed, on = True, ("local",)  # which machines are switched on
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -34,7 +37,10 @@ class Case(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.top = Path(folder.name)
-        self.cfg = fakes.setting(self.top, **self.change)
+        self.cfg = fakes.setting(self.top, **{n: dict(enabled=n in self.on) for n in config.ORDER})
+        self.cfg["ssh"]["host"], self.mac = "mac", fakes.mac(self.cfg, self.top) if "ssh" in self.on else None
+        path = mock.patch.dict(os.environ, PATH=f"{self.top}/bin:{os.environ['PATH']}")
+        path.start(), self.addCleanup(path.stop)
         self.engine = fakes.install(self.cfg) if self.installed else None
         self.card, self.ram = (9000, 0), 30000
         self.make()
@@ -42,8 +48,8 @@ class Case(unittest.TestCase):
     def make(self):
         self.tasks = Tasks(self.cfg["data"] / "tasks")
         self.local = Local(self.cfg, lambda: self.card, lambda: self.ram)
-        self.colab = Colab(self.cfg)
-        self.scheduler = Scheduler(self.cfg, self.tasks, self.local, self.colab)
+        self.colab, self.ssh = Colab(self.cfg), Ssh(self.cfg)
+        self.scheduler = Scheduler(self.cfg, self.tasks, self.local, self.colab, self.ssh)
 
     def add(self, **change):
         return self.tasks.add(*api.parse(request("first_frame", "last_frame", **change)))["id"]
@@ -73,9 +79,14 @@ class Case(unittest.TestCase):
     def go(self):
         (self.engine / "go").touch()
 
+    def refused(self, **change):
+        with self.assertRaises(api.Refuse) as caught:
+            self.scheduler.admit(api.parse(request("first_frame", duration=3))[0] | change)
+        return caught.exception.code
+
 
 class Here(Case):
-    def test_the_idle_card_comes_first(self):
+    def test_one_after_the_other(self):
         self.go()
         first, second = self.add(), self.add()
         self.until(lambda: self.status(first) == self.status(second) == "succeeded")
@@ -149,7 +160,6 @@ class Here(Case):
     def test_a_card_that_never_gets_free(self):
         self.card, task = (100, 0), self.add()
         self.tasks.rows[task]["updated"] -= 100 * 60
-        self.scheduler.colab.cfg = self.colab.cfg | dict(enabled=False)
         self.scheduler.step()
         self.assertEqual(self.status(task), "queued")  # this service has only just begun to look
         self.scheduler.stuck_since -= 91 * 60
@@ -199,6 +209,7 @@ class Here(Case):
 
     def test_uninstall_takes_only_its_own(self):
         data = self.cfg["data"]
+        (self.top / "key").touch()
         with self.assertRaisesRegex(fetch.FetchFailed, "not ours"):
             self.local.tela.take_folders()  # the fakes made engine and models without a note
         cli.uninstall(self.cfg, True)
@@ -207,10 +218,6 @@ class Here(Case):
         cli.uninstall(self.cfg, True)
         self.assertEqual([(data / n).exists() for n in ("engine", "models", "tasks")], [False, True, True])
         self.assertTrue((self.top / "key").exists())
-
-    def test_a_low_balance_does_not_matter_here(self):
-        (self.top / "colab/balance.json").write_text("10")
-        self.scheduler.admit(api.parse(request("first_frame"))[0])
 
     def test_a_prompt_is_never_a_file_name(self):
         body = request("first_frame")
@@ -238,33 +245,213 @@ class Here(Case):
         self.assertIn("dit=w4a8", argv)
 
 
-class Elsewhere(Case):
-    def test_colab_when_the_card_stays_busy(self):
-        self.card = (3000, 100)
-        short = self.add(duration=3, resolution="480P")
-        self.scheduler.step()
-        self.assertEqual((self.calls("up"), self.status(short)), ([], "queued"))  # waiting for the card is sooner than a T4
-        self.local.busy_since -= 7200
-        self.until(lambda: self.status(short) == "succeeded")
-        self.assertEqual(self.tasks.path(short, "video.mp4").read_bytes(), b"colab video")
-        self.assertEqual((len(self.calls("up")), self.runs()), (1, []))
+class Order(Case):
+    on = ("colab", "ssh", "local")
 
-    def test_a_long_clip_never_goes_to_a_t4(self):
-        self.card = (3000, 100)
-        task = self.add(duration=15)
-        self.scheduler.step()
-        self.local.busy_since -= 90000
-        self.until(lambda: self.calls("up") and self.scheduler.booting is None)
-        up = self.calls("up")[0]
-        self.assertEqual(up[up.index("--gpu") + 1], "L4")
-        state = files.read(self.top / "colab/state.json")
-        files.write(self.top / "colab/state.json", state | dict(gpu="T4"))
-        self.scheduler.jobs.clear()
-        self.assertEqual(self.scheduler.gpus_for(self.tasks.get(task)), ["L4"])
+    def setUp(self):
+        super().setUp()
+        self.go(), (self.mac / "go").touch()
+
+    def made(self, task_id):
+        return self.tasks.path(task_id, "video.mp4").read_bytes().split()[0].decode()
+
+    def ready(self, gpu="L4"):
+        files.write(self.top / "colab/state.json", dict(running=True, ready=True, phase="ready", preset="fl2va", gpu=gpu, used=0, watched=True))
+
+    def finish(self, *tasks):
+        self.until(lambda: all(self.status(t) == "succeeded" for t in tasks))
+        return [self.made(t) for t in tasks]
+
+    def test_the_order_is_a_setting(self):
+        self.ready()
+        self.assertEqual(self.finish(self.add(duration=3)), ["colab"])
+        for order, first in ((["local", "colab", "ssh"], "local"), (["ssh", "local", "colab"], "mac")):
+            self.cfg["order"] = order
+            self.until(lambda: not self.scheduler.jobs, step=False)
+            self.make()
+            self.assertEqual(self.finish(self.add(duration=3)), [first])
+
+    def test_the_first_clip_waits_for_colab_and_the_next_do_not(self):
+        (self.top / "colab/slow").touch()
+        first, second, third = (self.add(duration=3) for _ in range(3))
+        self.until(lambda: self.status(second) == self.status(third) == "succeeded")
+        self.assertEqual((self.status(first), {self.made(second), self.made(third)}), ("queued", {"mac", "local"}))
+        (self.top / "colab/slow").unlink()
+        self.assertEqual(self.finish(first), ["colab"])
+        self.assertEqual(len(self.calls("up")), 1)
+
+    def test_colab_is_passed_over(self):
+        for up in ("Colab has no L4 or T4 free now", "not started: balance 50 is at or below the stop line 50", "not signed in to Colab"):
+            with self.subTest(up):
+                self.trouble(up=[up])
+                self.colab.not_before = 0
+                self.assertEqual(self.finish(self.add(duration=3)), ["mac"])
+
+    def test_a_long_clip_does_not_go_to_a_t4(self):
+        self.ready("T4")
+        self.assertEqual(self.finish(self.add(duration=15), self.add(duration=3, resolution="480P")), ["mac", "colab"])
+
+    def test_the_last_one_left(self):
+        self.trouble(up=["Colab has no L4 or T4 free now"] * 9)
+        (self.mac / "offline").touch()
+        self.assertEqual(self.finish(self.add(duration=3)), ["local"])
+
+    def test_refused_only_when_none_can(self):
+        (self.top / "colab/balance.json").write_text("40")
+        (self.mac / "power").write_text("Battery")
+        self.scheduler.admit(api.parse(request("first_frame"))[0])
+        self.cfg["local"]["enabled"] = False
+        self.make()
+        self.assertEqual(self.refused(), 402)
+        (self.mac / "power").write_text("AC")
+        self.make()
+        self.scheduler.admit(api.parse(request("first_frame"))[0])
+
+
+class OnTheMac(Case):
+    installed, on = False, ("ssh",)
+
+    def setUp(self):
+        super().setUp()
+        for name in ("RETRY", "AWAY", "FRESH", "WATCH"):
+            change = mock.patch.object(ssh, name, .05)
+            change.start(), self.addCleanup(change.stop)
+        self.addCleanup(self.until_quiet)
+        self.there = self.mac / "home/h3-gateway"
+
+    def until_quiet(self):
+        (self.mac / "go").touch(), (self.mac / "offline").unlink(missing_ok=True)
+        self.until(lambda: not self.scheduler.jobs, step=False)
+
+    def ran(self):
+        return len((self.mac / "runs").read_text().splitlines()) if (self.mac / "runs").exists() else 0
+
+    def test_a_clip(self):
+        (self.mac / "go").touch()
+        task = self.add(duration=3)
+        self.until(lambda: self.status(task) == "succeeded")
+        self.assertEqual((self.tasks.path(task, "video.mp4").read_bytes(), self.ran()), (b"mac video", 1))
+        self.assertEqual(list((self.there / "tasks").iterdir()), [])
+
+    def test_a_broken_connection_does_not_make_it_twice(self):
+        (self.mac / "cut").touch()  # right after the start, before the gateway heard of it
+        task = self.add(duration=3)
+        self.until(lambda: self.ran() and not (self.mac / "cut").exists())
+        (self.mac / "offline").touch()
+        (self.mac / "go").touch()
+        time.sleep(.5)
+        self.assertEqual(self.status(task), "running")
+        (self.mac / "offline").unlink()
+        self.until(lambda: self.status(task) == "succeeded")
+        self.assertEqual((self.tasks.get(task)["attempts"], self.ran()), (1, 1))
+
+    def test_a_restart_of_the_gateway(self):
+        task = self.add(duration=3)
+        self.until(self.ran)
+        with mock.patch.object(self.ssh, "remote", side_effect=ssh.Away("off")):  # the first gateway sees nothing more
+            old, before = self.scheduler, self.tasks
+            self.make()
+            (self.mac / "go").touch()
+            self.until(lambda: self.status(task) == "succeeded")
+        self.assertEqual(self.ran(), 1)
+        old.jobs.clear(), before.rows.clear()
+
+    def test_a_mac_that_was_switched_off(self):
+        task = self.add(duration=3)
+        self.until(self.ran)
+        for line in subprocess.run(["pgrep", "-f", str(self.mac)], capture_output=True, text=True, check=False).stdout.split():
+            os.kill(int(line), signal.SIGKILL)
+        folder, = (self.there / "tasks").iterdir()
+        for line in subprocess.run(["pgrep", "-f", folder.name], capture_output=True, text=True, check=False).stdout.split():
+            os.kill(int(line), signal.SIGKILL)
+        (self.mac / "go").touch()
+        self.until(lambda: self.status(task) == "succeeded")
+        self.assertEqual((self.tasks.get(task)["attempts"], self.ran()), (2, 2))
+
+    def test_a_failure_tells_why(self):
+        (self.mac / "fail").write_text("out of memory"), (self.mac / "go").touch()
+        task = self.add(duration=3)
+        self.until(lambda: self.status(task) == "failed")
+        self.assertIn("out of memory", self.tasks.get(task)["error"])
+        self.assertEqual(self.ran(), 1)
+
+    def test_when_it_takes_no_clip(self):
+        task = self.add(duration=3)
+        for name, value, words in (("power", "Battery", "battery"), ("free", "5", "of its memory")):
+            (self.mac / name).write_text(value)
+            self.ssh.until = 0
+            self.scheduler.step()
+            self.assertEqual((self.status(task), words in self.ssh.why), ("queued", True), self.ssh.why)
+            (self.mac / name).unlink()
+        (self.there / "tools/version").write_text("old")
+        self.ssh.until = 0
+        self.assertEqual(self.refused(), 429)
+        self.assertIn("ssh install", self.ssh.trouble())
+
+    def test_a_prompt_is_never_a_switch(self):
+        (self.mac / "go").touch()
+        body = request("first_frame", duration=3)
+        body["content"][0]["text"] = "--output=/etc/x $(touch pwned) 'q'"
+        task = self.tasks.add(*api.parse(body))["id"]
+        with mock.patch.object(self.ssh, "receive", side_effect=lambda *a: ssh.Ssh.receive(self.ssh, *a)) as receive:
+            name = f"{task}-1"
+            job_file = self.there / "tasks" / name / "job.json"
+            (self.mac / "go").unlink()
+            self.until(job_file.exists)
+            argv = files.read(job_file)["argv"]
+            (self.mac / "go").touch()
+            self.until(lambda: self.status(task) == "succeeded")
+        self.assertEqual((argv[-2:], receive.called), (["--", body["content"][0]["text"]], True))
+        self.assertFalse(list(self.mac.rglob("pwned")))
+
+    def test_a_video_that_does_not_come_whole(self):
+        (self.mac / "go").touch()
+        good, bad = self.add(duration=3), None
+        (self.mac / "noise").touch()  # a login script there that prints
+        self.until(lambda: self.status(good) == "succeeded")
+        with mock.patch.object(ssh.Ssh, "receive", return_value=None):
+            bad = self.add(duration=3)
+            self.until(lambda: self.status(bad) == "failed")
+        self.assertEqual((self.tasks.path(good, "video.mp4").read_bytes(), "whole" in self.tasks.get(bad)["error"]), (b"mac video", True))
+
+    def test_no_clip_while_it_is_being_installed(self):
+        self.assertTrue(self.ssh.state()["setup"]["done"])
+        (self.there / "setup.json").unlink()
+        with mock.patch.object(self.ssh, "offer", return_value="ssh:int8"):  # an answer from a moment ago
+            task = self.add(duration=3)
+            self.scheduler.step()
+            self.until(lambda: self.status(task) == "queued" and not self.scheduler.jobs, step=False)
+        self.assertEqual((self.ran(), self.tasks.get(task)["attempts"]), (0, 1))
+
+    def test_uninstall_stops_a_running_setup(self):
+        (self.there / "tools/h3_gateway/fetch.py").write_text(
+            "import time\nfrom pathlib import Path\nclass FetchFailed(Exception): pass\ndef model_urls(row): return []\n"
+            "def fetch(*a):\n    while True: time.sleep(.05); (Path.home() / 'h3-gateway/models').mkdir(parents=True, exist_ok=True)\n")
+        lock = self.there / "tools/h3_gateway/mac.lock.json"
+        lock.write_text(json.dumps(dict(files=[dict(to="a", size=1, sha256="x")])))
+        self.ssh.shell(self.ssh.python("begin"))
+        self.assertTrue(self.ssh.remote("state")["setting_up"])
+        ssh_setup.uninstall(self.cfg, lambda: None, lambda _: None)
+        time.sleep(.3)
+        self.assertFalse(self.there.exists())
+
+    def test_uninstall_takes_only_its_own(self):
+        other = self.mac / "home/other"
+        other.mkdir()
+        ssh_setup.uninstall(self.cfg | dict(ssh=self.cfg["ssh"] | dict(folder="other")), lambda: None, lambda _: None)
+        self.assertTrue(other.exists())
+        ssh_setup.uninstall(self.cfg, lambda: None, lambda _: None)
+        self.assertEqual([p.name for p in (self.mac / "home").iterdir()], ["other"])
+        self.assertFalse(self.ssh.usable())
+
+    def test_a_folder_that_is_somebody_elses(self):
+        (self.there / "installed.json").unlink()
+        with self.assertRaisesRegex(SystemExit, "not ours"):
+            ssh_setup.install(self.cfg, True, True, lambda _: None)
 
 
 class OnlyColab(Case):
-    installed = False
+    installed, on = False, ("colab",)
 
     def test_one_machine(self):
         tasks = [self.add(duration=3) for _ in range(3)]
@@ -275,29 +462,19 @@ class OnlyColab(Case):
         self.assertTrue({"--first", "--last"} <= set(run))
 
     def test_refusals(self):
-        spec = api.parse(request("first_frame", duration=3))[0]
-        self.scheduler.admit(spec)
-        (self.top / "colab/balance.json").write_text("50")
-        self.colab.balance = None
-        with self.assertRaises(api.Refuse):
-            self.scheduler.admit(spec)
-        (self.top / "colab/balance.json").write_text("52")  # colabctl wants an hour above its line for a new machine
-        self.colab.balance = None
-        for change, code in ((dict(), 402), (dict(frames=9000), 400)):
-            with self.assertRaises(api.Refuse) as caught:
-                self.scheduler.admit(spec | change)
-            self.assertEqual(caught.exception.code, code)
+        self.scheduler.admit(api.parse(request("first_frame", duration=3))[0])
+        self.assertEqual(self.refused(frames=9000), 400)
+        for balance in ("50", "52"):  # an hour above the stop line is wanted for a new machine
+            (self.top / "colab/balance.json").write_text(balance)
+            self.colab.balance = None
+            self.assertEqual(self.refused(), 402)
         self.trouble(usage=["offline"])
         self.colab.balance = None
-        with self.assertRaises(api.Refuse) as caught:
-            self.scheduler.admit(spec)
-        self.assertEqual(caught.exception.code, 429)
+        self.assertEqual(self.refused(), 429)
 
     def test_nothing_is_set_up(self):
         self.colab.cfg = self.colab.cfg | dict(enabled=False)
-        with self.assertRaises(api.Refuse) as caught:
-            self.scheduler.admit(api.parse(request("first_frame"))[0])
-        self.assertEqual(caught.exception.code, 429)
+        self.assertEqual(self.refused(), 429)
 
     def test_a_lost_machine_gives_its_task_back(self):
         self.trouble(run=["the machine was stopped before this finished"])
@@ -316,7 +493,7 @@ class OnlyColab(Case):
 
     def test_the_watcher_saved_it(self):
         task = self.add(duration=3)
-        kept = self.top / f"colab/raw/outputs/2026/{task[:8]}-h3.mp4"
+        kept = self.top / f"var/colab/outputs/2026/{task[:8]}-h3.mp4"
         kept.parent.mkdir(parents=True)
         kept.write_bytes(b"saved")
         self.trouble(run=["the machine was stopped before this finished"])
@@ -326,7 +503,7 @@ class OnlyColab(Case):
     def test_no_gpu_free(self):
         self.trouble(up=["Colab has no L4 or T4 free now"] * 9)
         task = self.add(duration=3)
-        self.until(lambda: self.colab.why and self.scheduler.booting is None)
+        self.until(lambda: self.colab.why and not self.colab.booting)
         for _ in range(5):
             self.scheduler.step()
         self.assertEqual((self.status(task), len(self.calls("up"))), ("queued", 1))  # it pauses before the next try
@@ -334,7 +511,7 @@ class OnlyColab(Case):
         self.scheduler.stuck_since -= 91 * 60
         self.colab.not_before = 0  # one more failed start does not begin the count again
         self.scheduler.step()
-        self.until(lambda: self.scheduler.booting is None, step=False)
+        self.until(lambda: not self.colab.booting, step=False)
         self.assertEqual(len(self.calls("up")), 2)
         self.scheduler.step()
         self.assertEqual(self.status(task), "failed")
@@ -352,13 +529,41 @@ class OnlyColab(Case):
             self.scheduler.step()
         self.assertEqual((self.status(task), self.calls("up"), self.calls("run"), self.calls("down")), ("queued", [], [], []))
 
-    def test_a_machine_that_is_starting_is_not_started_again(self):
-        files.write(self.top / "colab/state.json", dict(running=True, ready=False, phase="installing", preset="fl2va", gpu="T4", used=0))
-        self.add(duration=3)
-        for _ in range(3):
-            self.scheduler.step()
-        self.until(lambda: self.calls("tidy"))
-        self.assertEqual((self.calls("up"), len(self.calls("tidy"))), ([], 1))
+    def test_a_live_start_is_waited_for(self):
+        """Also one made before this service was restarted."""
+        row = dict(running=True, ready=False, starting=True, phase="installing", preset="fl2va", gpu="T4", used=0)
+        files.write(self.top / "colab/state.json", row)
+        task = self.tasks.get(self.add(duration=3))
+        self.assertEqual(self.colab.offer(["colab:T4"]), "wait")
+        self.scheduler.step()
+        self.assertEqual((self.status(task["id"]), self.calls("up")), ("queued", []))
+
+    def test_a_machine_is_looked_after_without_any_clip(self):
+        (self.cfg["data"] / "colab").mkdir(parents=True)
+        self.colab.look_after()
+        self.assertEqual(self.calls("tidy"), [])  # nothing was ever started
+        self.colab.state.touch()
+        for row, kept in ((dict(ready=False, starting=False), False), (dict(ready=True, watched=False), True)):
+            files.write(self.top / "colab/state.json", dict(running=True, preset="fl2va", gpu="T4", used=0, phase="x") | row)
+            self.assertIsNone(self.colab.offer(["colab:T4"]))
+            self.trouble(tidy=["could not confirm that the machine stopped"])
+            for n in (1, 2):  # a stop that was not confirmed is tried again
+                self.colab.next_tidy, before = 0, len(self.calls("tidy"))
+                self.colab.look_after()
+                self.until(lambda: len(self.calls("tidy")) > before and not self.trouble_left(), step=False)
+            self.until(lambda: (self.top / "colab/state.json").exists() == kept, step=False)
+        self.until(lambda: self.colab.offer(["colab:T4"]) == "colab:T4", step=False)
+
+    def trouble_left(self):
+        return any(files.read(self.top / "colab/fail.json", {"": [1]}).values())
+
+    def test_signed_in_again(self):
+        self.trouble(up=["not signed in to Colab"])
+        first = self.add(duration=3)
+        self.until(lambda: self.status(first) == "failed")
+        self.scheduler.admit(api.parse(request("first_frame", duration=3))[0])
+        second = self.add(duration=3)
+        self.until(lambda: self.status(second) == "succeeded")
 
     def test_a_restart_asks_for_the_same_clip(self):
         task = self.add(duration=3)
@@ -374,6 +579,8 @@ class OnlyColab(Case):
 class Restart(Case):
     """The gateway as a process of its own, killed without a chance to tidy up."""
 
+    on = ("colab", "local")
+
     def serve(self):
         self.gateway = subprocess.Popen([sys.executable, str(Path(fakes.__file__)), str(self.top / "config.toml")],
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -387,12 +594,12 @@ class Restart(Case):
 
     def ask(self, path, body=None):
         sent = urllib.request.Request(self.base + path, data=body and json.dumps(body).encode(),
-                                      headers={"Authorization": "Bearer h3-test-key-0123456789"})
+                                      headers={"Content-Type": "application/json"})
         with DIRECT.open(sent, timeout=5) as reply:
             return json.loads(reply.read())
 
     def test_a_starting_machine_is_still_watched(self):
-        self.address()
+        self.address(colab=True)
         files.write(self.cfg["data"] / "installed.json", ["engine"])
         (self.engine / "installed.json").unlink()  # only Colab is left
         (self.top / "colab/slow").touch()
@@ -424,12 +631,13 @@ class Restart(Case):
         with mock.patch.object(Tela, "plan", plan), self.assertRaisesRegex(SystemExit, "read"):
             cli.serve(config.load(self.top / "config.toml"))
 
-    def address(self):
+    def address(self, colab=False):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
         path = self.top / "config.toml"
-        path.write_text(path.read_text().replace("port = 0", f"port = {port}"))
+        path.write_text(path.read_text().replace("port = 0", f"port = {port}")
+                        .replace("[colab]\nenabled = true", f"[colab]\nenabled = {str(colab).lower()}"))
         self.base = f"http://127.0.0.1:{port}"
         return path
 

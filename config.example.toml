@@ -1,25 +1,49 @@
-# Copy to config.toml. Every key is optional; these are the defaults, except token_file and [colab] tool.
+# Copy to config.toml. Every key is optional; these are the defaults, except [ssh] host and the preset at the end.
+
+order = ["colab", "ssh", "local"]   # a clip goes to the first of these that is switched on and can take it now
 
 [server]
-port = 8290                 # http://127.0.0.1:<port>; it never listens anywhere else
-data = "var"                # engine, weights and tasks; relative to this file
-# token_file = "~/somewhere/api-token"   # share another gateway's key; without it one is made in `data`
+port = 8289                 # http://127.0.0.1:<port>; it never listens anywhere else
+data = "var"                # engines, weights, tasks, Colab's state; relative to this file
+auth = false                # true: callers have to send a key; see `h3-gateway token`
+# token_file = "~/somewhere/api-token"   # with auth: share another key; without it one is made in `data`
 keep_days = 7               # finished tasks and their videos are deleted after this
 wait_minutes = 90           # a task that no machine could take for this long fails
 crf = 10                    # quality of the video (lower is better): callers take the frames apart
 
+[colab]                     # one Colab machine; it uses compute units
+enabled = false
+gpus = ["L4", "T4"]         # asked for in this order
+clip_minutes = 120
+warn_balance = 100          # tell the user once when the balance falls to this
+stop_balance = 50           # stop the machine here, and never start below it
+max_rate = 4.0              # units per hour; a machine that costs more is stopped
+idle_minutes = 15           # stop after this long without a clip
+high_mem = ["T4"]           # ask for more system memory with these: H3 is offloaded to it
+blocked_regions = []        # e.g. ["us-", "europe-"]: machines there are given back
+port = 8288                 # its ComfyUI on this computer
+key = "~/.ssh/h3_gateway_colab_ed25519"   # used for Colab only; made if missing
+outputs = ""                # finished files are also saved here; empty: var/colab/outputs
+
+[ssh]                       # a Mac with Apple silicon
+enabled = false
+# host = "user@name.local"  # as `ssh` knows it; it has to let you in without a password
+folder = "h3-gateway"       # everything there lies in this one folder of the home folder
+free_ram_mib = 14336        # a clip starts only with this much memory available, and on mains power
+clip_minutes = 120          # a clip that takes longer is stopped
+
 [local]                     # this computer's NVIDIA card, with tela
-enabled = true
+enabled = false
 model = "int8"              # or "int4": 9 GB smaller to download
 reuse = ["~/Models/shared"] # weights already here are checked and read, never changed
 free_vram_mib = 4500        # a clip starts only with this much free …
 max_gpu_percent = 30        # … and the card less busy than this over the last 10 seconds …
 free_ram_mib = 8192         # … and this much memory available
-clip_minutes = 120          # a clip that takes longer is stopped
+clip_minutes = 120
 spark = false               # tela's sparse attention: faster on long clips, slightly different pictures
 
-[colab]                     # one Colab machine, through colabctl.py
-enabled = false
-# tool = "~/colab/tools/colabctl.py"
-gpus = ["L4", "T4"]         # asked for in this order
-clip_minutes = 120
+# More sets of models for `colab up --preset NAME`; the models are named in src/h3_gateway/data/colab.toml.
+# Each folder in `nodes` is copied to the machine and runs there as ComfyUI nodes.
+# [colab.presets.my-preset]
+# models = ["fl2va", "text_int8", "video_vae", "audio_vae"]
+# nodes = ["~/project/my-comfyui-nodes"]

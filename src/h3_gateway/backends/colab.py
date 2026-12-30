@@ -1,112 +1,151 @@
-"""One Colab machine, only ever through colabctl.py: it holds the balance limits, watches the
-machine and stops it when idle. This file never talks to Colab itself."""
+"""One Colab machine, through `h3-gateway colab`: that holds the balance limits, watches the machine and stops it when
+idle. This file never talks to Colab itself."""
 
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-import tomllib
+import traceback
 import uuid
 from pathlib import Path
 
-from .base import Failed, Lost
+from ..colab.control import h3_graph
+from .base import WAIT, Failed, Lost
 
 WHO = "h3-gateway"
 BOOT_PAUSE = 60      # after a failed start
 REFUSED_PAUSE = 600  # after the stop line, or while Colab allows no machine
+TIDY_PAUSE = 60      # between looks after a machine that is there
 RETRY = 20           # between tries to reach a machine that is still there
-HOUR = {"T4": 2.2, "L4": 2.8}  # units; colabctl starts nothing without an hour's worth above the stop line
+HOUR = {"T4": 2.2, "L4": 2.8}  # units; nothing starts without an hour's worth above the stop line
+HOPELESS = re.compile(r"stop line|units and only|not signed in|CLI is missing")  # until the user does something
 GONE = re.compile(r"no machine is ready|was stopped|lost the connection|URLError|urlopen error|Connection|timed out|RemoteDisconnected")
 
 
 def graph(task, crf):
-    """The official text / first frame / first-last frame workflow for ComfyUI. colabctl adds the pictures and the text encoder's name."""
-    nodes = {
-        "unet": ("UNETLoader", dict(unet_name="minimax_h3_fl2va_pruned_int8_convrot.safetensors", weight_dtype="default")),
-        "lora": ("LoraLoaderModelOnly", dict(model=["unet", 0], strength_model=1.0,
-                                             lora_name="minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors")),
-        "clip": ("CLIPLoader", dict(clip_name="", type="minimax", device="default")),
-        "vae": ("VAELoader", dict(vae_name="minimax_h3_video_vae_int8_convrot.safetensors")),
-        "cond": ("MiniMaxH3ImageToVideo", dict(clip=["clip", 0], vae=["vae", 0], prompt=task["prompt"], width=task["width"],
-                                               height=task["height"], length=task["frames"])),
-        "guide": ("BasicGuider", dict(model=["lora", 0], conditioning=["cond", 0])),
-        "sampler": ("KSamplerSelect", dict(sampler_name="res_multistep")),
-        "sigmas": ("BasicScheduler", dict(model=["lora", 0], scheduler="simple", steps=8, denoise=1.0)),
-        "noise": ("RandomNoise", dict(noise_seed=task["seed"])),
-        "sample": ("SamplerCustomAdvanced", dict(noise=["noise", 0], guider=["guide", 0], sampler=["sampler", 0],
-                                                 sigmas=["sigmas", 0], latent_image=["cond", 1])),
-        "images": ("VAEDecode", dict(samples=["sample", 0], vae=["vae", 0])),
-        "video": ("CreateVideo", dict(images=["images", 0], fps=24.0)),
-        "save": ("SaveVideo", {"video": ["video", 0], "filename_prefix": WHO, "format": "mp4", "format.codec": "h264",
-                               "format.codec.encoding": "re-encode", "format.codec.encoding.crf": crf}),
-    }
-    if task["audio"]:
-        nodes["avae"] = ("VAELoader", dict(vae_name="minimax_h3_audio_vae_fp32.safetensors"))
-        nodes["sound"] = ("VAEDecodeAudio", dict(samples=["sample", 0], vae=["avae", 0]))
-        nodes["video"][1]["audio"] = ["sound", 0]
-    return {key: dict(class_type=kind, inputs=inputs) for key, (kind, inputs) in nodes.items()}
+    return h3_graph(task["prompt"], task["width"], task["height"], task["frames"], task["seed"], turbo=True, steps=8,
+                    prefix=WHO, audio=task["audio"], crf=crf)
+
+
+def command(cfg):
+    return [sys.executable, "-m", "h3_gateway.cli", "--config", str(cfg["path"]), "colab"]
 
 
 class Colab:
-    name = "colab"
+    name, title = "colab", "Colab"
 
     def __init__(self, cfg):
-        self.cfg, self.crf = cfg["colab"], cfg["server"]["crf"]
-        self.tool = Path(self.cfg["tool"]).expanduser()
-        self.home = self.tool.parent.parent
-        self.not_before, self.why = 0.0, ""
+        self.cfg, self.crf, self.command = cfg["colab"], cfg["server"]["crf"], command(cfg)
+        self.state = cfg["data"] / "colab" / "state.json"
+        self.outputs = cfg["data"] / "colab" / Path(self.cfg["outputs"] or "outputs").expanduser()
+        self.keys = [f"colab:{gpu}" for gpu in self.cfg["gpus"]]
+        self.booting, self.not_before, self.next_tidy, self.why = False, 0.0, 0.0, ""
         self.balance_at, self.balance = 0.0, None
 
     def control(self, *args):
-        """colabctl.py in a process of its own, which finishes even when this service is killed. It writes to files and
-        not to pipes: with nobody reading, its next message would end it, between starting a machine and watching it."""
+        """In a process of its own, which finishes even when this service is killed. It writes to files and not to
+        pipes: with nobody reading, its next message would end it, between starting a machine and watching it."""
         with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
-            code = subprocess.run([sys.executable, str(self.tool), "--slot", "1", *args, "--json"], stdout=out, stderr=err,
-                                  stdin=subprocess.DEVNULL, start_new_session=True, check=False).returncode
+            code = subprocess.run([*self.command, *args, "--json"], stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                                  env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[2])},
+                                  start_new_session=True, check=False).returncode
             out.seek(0), err.seek(0)
             if code:
                 lines = [x for x in err.read().splitlines() if x.strip()]
-                raise Failed(lines[-1][:600] if lines else f"colabctl ended with {code}")
+                raise Failed(lines[-1][:600] if lines else f"`h3-gateway colab` ended with {code}")
             return json.loads(out.read().strip().splitlines()[-1])
 
-    def settings(self):
-        """colabctl's own settings; this service only reads them."""
-        path = next(p for p in (self.home / "config.toml", self.home / "config.example.toml") if p.is_file())
-        return tomllib.loads(path.read_text(encoding="utf-8"))
-
     def usable(self):
-        return self.cfg["enabled"] and self.tool.is_file()
+        return self.cfg["enabled"]
 
     def machine(self):
         """What runs now, or None."""
         state = self.control("status")
         return state if state["running"] else None
 
-    def low_balance(self):
-        """Why the balance allows no machine, or None. Asked at most once a minute; raises Failed when it cannot be read."""
-        if self.balance is None or time.monotonic() - self.balance_at > 60:
-            self.balance, self.balance_at = self.control("usage")["balance"], time.monotonic()
-        stop = self.settings()["budget"]["stop_balance"]
-        machine = self.machine()
-        need = 0 if machine and machine["ready"] else max(HOUR[g] for g in self.cfg["gpus"])
+    def refuses(self):
+        """Why it takes no clip at all now, as (HTTP status, words), or None. The balance is asked once a minute at most."""
+        try:
+            if self.balance is None or time.monotonic() - self.balance_at > 60:
+                self.balance, self.balance_at = self.control("usage")["balance"], time.monotonic()
+            machine = self.machine()
+        except Failed as e:
+            return 429, f"the Colab balance cannot be read now, so nothing is started: {e}"
+        stop, need = self.cfg["stop_balance"], 0 if machine and machine["ready"] else max(HOUR[g] for g in self.cfg["gpus"])
         if self.balance <= stop + need:
-            return f"insufficient balance: {self.balance:.0f} Colab units are left and it stops at {stop}"
+            return 402, f"insufficient balance: {self.balance:.0f} Colab units are left and it stops at {stop}"
+        if HOPELESS.search(self.why):  # that is over: signed in again, or new units
+            self.why, self.not_before = "", 0.0
         return None
+
+    # ---------- the machine ----------
+
+    def offer(self, kinds):
+        if self.booting:
+            return WAIT
+        try:
+            machine = self.machine()
+        except Failed as e:
+            self.why = str(e)
+            return None
+        if not machine:
+            if time.time() < self.not_before:
+                return None
+            self.booting = True
+            threading.Thread(target=self.boot, args=([k.split(":")[1] for k in kinds],), daemon=True).start()
+            return WAIT
+        if machine["preset"] != "fl2va":  # somebody's other work; it is left alone
+            self.why = f"the machine runs {machine['preset']} for others"
+            return None
+        if not machine["ready"]:
+            if machine["starting"]:  # by this service before it was restarted, or by hand
+                return WAIT
+            self.why = "a start was broken off; the machine is being stopped"
+            return None
+        if not machine["watched"]:
+            self.why = "nobody watched the machine; that is being mended"
+            return None
+        self.why = ""
+        return f"colab:{machine['gpu']}"
+
+    def look_after(self):
+        """Called all the time, whether clips wait or not: a machine that nobody watches costs units. `tidy` stops one
+        whose start died, tries again when a stop was not confirmed, and starts the watcher of one that lost it."""
+        if self.booting or time.time() < self.next_tidy or not self.state.exists():
+            return
+        self.next_tidy = time.time() + TIDY_PAUSE
+        threading.Thread(target=self.tidy, daemon=True).start()
+
+    def tidy(self):
+        try:
+            self.control("tidy")
+        except Failed as e:
+            self.why = str(e)
+            print(f"Colab: {e}", flush=True)
 
     def boot(self, gpus):
         try:
             self.control("up", "--who", WHO, "--preset", "fl2va", "--gpu", ",".join(gpus))
             self.why, self.not_before = "", 0.0
         except Failed as e:
+            print(f"Colab did not start: {e}", flush=True)
             self.why = str(e)
             known = re.search(r"stop line|units and only|not signed in|CLI is missing|too many machines|did not start", self.why)
             self.not_before = time.time() + (REFUSED_PAUSE if known else BOOT_PAUSE)
-            raise
+        except Exception:
+            traceback.print_exc()
+            self.why, self.not_before = "internal error; see the service's log", time.time() + REFUSED_PAUSE
+        finally:
+            self.booting = False
+
+    # ---------- one clip ----------
 
     def render(self, task, home):
-        """The task's id is ComfyUI's prompt id: asked again with it, colabctl only waits for the same clip."""
+        """The task's id is ComfyUI's prompt id: asked again with it, `run` only waits for the same clip."""
         (home / "graph.json").write_text(json.dumps(graph(task, self.crf)), encoding="utf-8")
         pictures = [x for role in task["pictures"] for x in (f"--{role.split('_')[0]}", str(home / f"{role}.png"))]
         end, whole = time.monotonic() + self.cfg["clip_minutes"] * 60, True
@@ -127,8 +166,7 @@ class Colab:
                     time.sleep(RETRY)
                     continue
                 # The machine's watcher may have saved it just before the machine went.
-                outputs = self.home / Path(self.settings()["machine"]["outputs"]).expanduser()
-                if saved := sorted(outputs.glob(f"*/{task['id'][:8]}-*.mp4")):
+                if saved := sorted(self.outputs.glob(f"*/{task['id'][:8]}-*.mp4")):
                     return saved[0], None
                 raise Lost(str(e)) from None
 

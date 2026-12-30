@@ -1,6 +1,5 @@
-"""Which machine makes which clip. This computer comes first; Colab only when it is clearly sooner or the only one."""
+"""Which machine makes which clip: the first in `order` that can take it now, or that is just being started for it."""
 
-import re
 import shutil
 import statistics
 import threading
@@ -9,17 +8,15 @@ import traceback
 
 from . import files
 from .api import Refuse
-from .backends.base import Failed, Lost
+from .backends.base import WAIT, Failed, Lost
+from .backends.colab import HOPELESS
 
 ATTEMPTS = 3
-OVERHEAD = {"local": 40, "colab": 60}  # seconds of a clip that do not grow with it
-# Seconds per million pixels (width x height x frames) until real clips have been timed. T4 is measured; the others
-# are careful guesses.
-RATES = {"local:int8": 2.5, "local:int4": 3.5, "colab:T4": 46.0, "colab:L4": 10.0}
-BOOT = 300              # Colab: a new machine, installed
+OVERHEAD = {"local": 40, "colab": 60, "ssh": 120}  # seconds of a clip that do not grow with it
+# Seconds per million pixels (width x height x frames) until real clips have been timed. L4 is a careful guess, the
+# others are measured.
+RATES = {"local:int8": 2.5, "local:int4": 3.5, "colab:T4": 46.0, "colab:L4": 10.0, "ssh:int8": 25.0}
 SAVE_AGAIN = 10         # seconds until a result that could not be written is written again
-MARGIN = 120            # Colab has to be this much sooner
-OTHERS = 600            # a card that other programs use is thought to stay so at least this long
 CALLER_WAIT = 7200      # callers give up on a clip after two hours
 
 
@@ -47,34 +44,40 @@ class Speed:
 
 
 class Scheduler:
-    def __init__(self, cfg, tasks, local, colab):
-        self.cfg, self.tasks, self.local, self.colab = cfg, tasks, local, colab
+    def __init__(self, cfg, tasks, *machines):
+        self.cfg, self.tasks = cfg, tasks
+        self.by_name = {m.name: m for m in machines}
+        self.order = [self.by_name[name] for name in cfg["order"]]
         self.speed, self.lock = Speed(cfg["data"] / "speed.json"), threading.RLock()
-        self.jobs, self.booting, self.next_tidy = {}, None, 0.0  # jobs: backend name -> (task, key, since)
+        self.jobs = {}  # name of the machine -> task
         self.stuck_since = None  # since when clips wait and no machine could take one
         for task in tasks.having("running"):  # this service was restarted
-            self.go(local if task["backend"] == "local" else colab, task, task["key"], task["started"], again=True)
+            self.go(self.by_name[task["backend"]], task, task["key"], again=True)
 
     # ---------- a new request ----------
 
-    def gpus_for(self, task):
-        """Colab cards that can be done before the caller gives up."""
-        return [g for g in self.cfg["colab"]["gpus"] if self.speed.seconds(f"colab:{g}", task) <= CALLER_WAIT]
+    def fits(self, machine, task):
+        """The kinds of this machine that can be done before the caller gives up."""
+        return [k for k in machine.keys if self.speed.seconds(k, task) <= CALLER_WAIT]
 
     def admit(self, spec):
-        """Raises Refuse when no machine can take it."""
-        if self.local.usable():
-            return
-        if not self.colab.usable():
-            raise Refuse(429, "no machine is set up: run `h3-gateway install`, or switch Colab on")
-        if not self.gpus_for(spec):
-            raise Refuse(400, "invalid params, this clip would take Colab more than two hours; make it shorter or smaller")
-        try:
-            why = self.colab.low_balance()
-        except Failed as e:
-            raise Refuse(429, f"the Colab balance cannot be read now, so nothing is started: {e}") from None
-        if why:
-            raise Refuse(402, why)
+        """Raises Refuse when no machine can take it. Whether one is free now does not matter: then the clip waits."""
+        refusals = []
+        # The quick answers first: a caller waits a minute at most.
+        for machine in sorted(self.order, key=lambda m: ("local", "ssh", "colab").index(m.name)):
+            if not machine.usable():
+                continue
+            if not self.fits(machine, spec):
+                refusals.append((400, f"invalid params, this clip would take {machine.title} more than two hours; make it shorter or smaller"))
+            elif refusal := machine.refuses():
+                refusals.append(refusal)
+            else:
+                return
+        if not refusals:
+            raise Refuse(429, "no machine is set up; see `h3-gateway status`")
+        # One that waiting cannot mend comes first.
+        code = next(c for c in (402, 429, 400) if c in [r[0] for r in refusals])
+        raise Refuse(code, "; ".join(why for c, why in refusals if c == code))
 
     # ---------- one round ----------
 
@@ -84,119 +87,58 @@ class Scheduler:
             if not waiting:
                 self.stuck_since = None
                 return
-            local_wait, colab_wait, machine = self.local_wait(), None, None
-            if self.colab.usable():
-                colab_wait, machine = self.colab_wait()
+            offers, taken = {}, set(self.jobs)
             for task in waiting:
-                here = there = None
-                if local_wait is not None:
-                    here = local_wait + self.speed.seconds(self.local.key, task)
-                gpus = self.gpus_for(task) if colab_wait is not None else []
-                if machine:
-                    gpus = [machine["gpu"]] if machine["gpu"] in gpus else []
-                if gpus:
-                    there = colab_wait + max(self.speed.seconds(f"colab:{g}", task) for g in gpus)
-                if there is not None and (here is None or there + MARGIN < here):
-                    if machine and not colab_wait:
-                        self.start(self.colab, task, f"colab:{machine['gpu']}")
-                    elif not machine and self.booting is None:
-                        self.boot(gpus)
-                    colab_wait = there
-                elif here is not None:
-                    if not local_wait:
-                        self.start(self.local, task, self.local.key)
-                    local_wait = here
+                for machine in self.order:
+                    if machine.name in taken or not machine.usable() or not (kinds := self.fits(machine, task)):
+                        continue
+                    if machine.name not in offers:  # asked once a round
+                        offers[machine.name] = machine.offer(kinds)
+                    offer = offers[machine.name]
+                    if offer == WAIT or offer in kinds:
+                        taken.add(machine.name)
+                        if offer != WAIT:
+                            self.start(machine, task, offer)
+                        break
             if self.jobs:
                 self.stuck_since = None  # the queue moves; how long a clip has waited in it says nothing
                 return
             self.stuck_since, limit = self.stuck_since or time.time(), self.cfg["server"]["wait_minutes"] * 60
-            trying = self.booting is not None or (local_wait is not None and self.local.checking)
-            if not trying and time.time() - self.stuck_since > limit:
+            if WAIT not in offers.values() and time.time() - self.stuck_since > limit:
                 for task in self.tasks.having("queued"):
                     if time.time() - task["updated"] > limit:
                         self.tasks.change(task["id"], status="failed", error=self.reason())
+            self.fail_the_hopeless()
+
+    def fail_the_hopeless(self):
+        """Clips that only Colab could make, when Colab cannot be used until the user does something about it."""
+        for machine in self.order:
+            if machine.name == "colab" and machine.usable() and HOPELESS.search(machine.why):
+                for task in self.tasks.having("queued"):
+                    if not any(m.usable() and self.fits(m, task) for m in self.order if m is not machine):
+                        self.tasks.change(task["id"], status="failed", error=machine.why)
 
     def reason(self):
-        parts = [f"{name}: {why}" for name, why in (("this computer", self.local.trouble or self.local.why), ("Colab", self.colab.why)) if why]
+        parts = [f"{m.title}: {m.why}" for m in self.order if m.usable() and m.why]
         return "; ".join(parts) or "no machine became free in time"
-
-    def left(self, name):
-        task, key, since = self.jobs[name]
-        return max(30, self.speed.seconds(key, task) - (time.time() - since))
-
-    def local_wait(self):
-        """Seconds until this computer can start a clip: 0 is now, None is never."""
-        if not self.local.usable():
-            return None
-        if "local" in self.jobs:
-            return self.left("local")
-        # A card that has been busy for an hour is not expected to be free in a minute.
-        return 0 if self.local.look() else max(OTHERS, self.local.busy_for()) if self.local.busy_since is not None else 5
-
-    def colab_wait(self):
-        """The same for Colab, and the machine that is ready."""
-        try:
-            machine = self.colab.machine()
-        except Failed as e:
-            self.colab.why = str(e)
-            return None, None
-        if machine and machine["ready"]:
-            if machine["preset"] != "fl2va":  # somebody's other work; it is left alone
-                self.colab.why = f"the machine runs {machine['preset']} for others"
-                return None, None
-            return (self.left("colab") if "colab" in self.jobs else 0), machine
-        if machine and self.booting is None:
-            # A start this service did not make, or made before it was restarted. `tidy` leaves a live one alone.
-            if time.time() >= self.next_tidy:
-                self.next_tidy = time.time() + 30
-                threading.Thread(target=self.tidy, daemon=True).start()
-            return None, None
-        if self.booting is not None:
-            return max(30, BOOT - (time.time() - self.booting)), None
-        return (BOOT, None) if time.time() >= self.colab.not_before and "colab" not in self.jobs else (None, None)
 
     # ---------- threads ----------
 
-    def tidy(self):
-        try:
-            self.colab.control("tidy")
-        except Failed as e:
-            self.colab.why = str(e)
+    def start(self, machine, task, key):
+        task = self.tasks.change(task["id"], status="running", backend=machine.name, key=key, started=time.time(),
+                                 attempts=task["attempts"] + 1)
+        self.go(machine, task, key)
 
-    def boot(self, gpus):
-        self.booting = time.time()
-
-        def run():
-            try:
-                self.colab.boot(gpus)
-                self.stuck_since = None
-            except Failed as e:
-                print(f"Colab did not start: {e}", flush=True)
-                if re.search(r"stop line|units and only|not signed in|CLI is missing", str(e)) and not self.local.usable():
-                    for task in self.tasks.having("queued"):
-                        self.tasks.change(task["id"], status="failed", error=str(e))
-            except Exception:
-                traceback.print_exc()
-                self.colab.not_before = time.time() + 600
-            finally:
-                self.booting = None
-        threading.Thread(target=run, daemon=True).start()
-
-    def start(self, backend, task, key):
-        now = time.time()
-        task = self.tasks.change(task["id"], status="running", backend=backend.name, key=key, started=now, attempts=task["attempts"] + 1)
-        self.go(backend, task, key, now)
-
-    def go(self, backend, task, key, since, again=False):
+    def go(self, machine, task, key, again=False):
         with self.lock:
-            self.jobs[backend.name] = (task, key, since)
-        threading.Thread(target=self.make, args=(backend, task, key, again), daemon=True).start()
+            self.jobs[machine.name] = task
+        threading.Thread(target=self.make, args=(machine, task, key, again), daemon=True).start()
 
-    def make(self, backend, task, key, again):
+    def make(self, machine, task, key, again):
         home, seconds = self.tasks.path(task["id"]), None
         try:
             if not (home / "video.mp4").exists():  # else the service was killed before it could note the success
-                made, seconds = backend.render(task, home)
+                made, seconds = machine.render(task, home)
                 if made.is_relative_to(home):
                     made.replace(home / "video.mp4")
                 else:  # somebody else's folder
@@ -218,19 +160,20 @@ class Scheduler:
                 except OSError as e:  # a full disk; the result must not be lost
                     print(f"{task['id']}: cannot be saved: {e}", flush=True)
                     time.sleep(SAVE_AGAIN)
-            # What this service was away for is no work of Colab's; tela's time is measured beside it.
-            if seconds is not None and not (again and backend is self.colab):
+            # What this service was away for is no work of Colab's; the others measure beside the clip.
+            if seconds is not None and not (again and machine.name == "colab"):
                 self.speed.learn(key, task, seconds)
         except OSError as e:
             print(f"the time of {task['id']} was not noted: {e}", flush=True)
         finally:
             with self.lock:
-                self.jobs.pop(backend.name, None)
+                self.jobs.pop(machine.name, None)
 
     def forever(self):
         tidy = 0.0
         while True:
             try:
+                self.by_name["colab"].look_after()
                 self.step()
                 if time.time() > tidy:
                     self.tasks.forget_old(self.cfg["server"]["keep_days"])

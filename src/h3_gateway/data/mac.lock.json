@@ -1,0 +1,746 @@
+{
+ "uv": {
+  "version": "0.14.0",
+  "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-apple-darwin.tar.gz",
+  "size": 14761448,
+  "sha256": "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
+ },
+ "engine": {
+  "version": "0.4.0",
+  "commit": "23eacf7b25c20360749e1070766f1c938228c7d5",
+  "url": "https://github.com/akari-sora/minimax-h3-mac/archive/23eacf7b25c20360749e1070766f1c938228c7d5.tar.gz",
+  "size": 36524460,
+  "sha256": "44935279a387cbfa596d82b88f2710314507047b6a7b27507affdee434758a69"
+ },
+ "python": "3.12.16",
+ "files": [
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/config.json",
+   "to": "MiniMax-H3/FL2VA/audio_vae/config.json",
+   "size": 1973,
+   "sha256": "d8f3bcc62e23c7e9806970fa63cca6139c06faa3797cf9c94034f60db8512771",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/config.yaml",
+   "to": "MiniMax-H3/FL2VA/audio_vae/config.yaml",
+   "size": 91,
+   "sha256": "259f675c9f71eedc24ca4f23965cd32a1b3878fc894f56664c40328d99831a5e",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/dac_activations.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/dac_activations.py",
+   "size": 2189,
+   "sha256": "74ca8bb9e8039f1ff362ca4219eee5240a7df9502f3dbdc3161d4e86fbd6dc04",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/dac_alias_free_act.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/dac_alias_free_act.py",
+   "size": 835,
+   "sha256": "db8761e66c0eaf9fce2dcccb59162d52b22ca0de9f699cf7d21ec7cd507e86fd",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/dac_alias_free_filter.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/dac_alias_free_filter.py",
+   "size": 3300,
+   "sha256": "a369523cd7f14f4f299d8e2e47f3c473da76ed1910e6e9134fd7a9fce02537e8",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/dac_alias_free_resample.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/dac_alias_free_resample.py",
+   "size": 1740,
+   "sha256": "fe35055893833c563e42adc5e5882cbe7628c82d48d33c300fcf0a9576997910",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/dac_attn_proj.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/dac_attn_proj.py",
+   "size": 3317,
+   "sha256": "0e04556fa5fd38d4a71e62fcf4d3242fd9a2464fd72ed62baef2ec0980d910c6",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/dac_audio_vae.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/dac_audio_vae.py",
+   "size": 7266,
+   "sha256": "ec04939602d4710d039e83f558a7572547669652f7fa967e3de0a3b6c48cfd48",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/dac_bigvgan.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/dac_bigvgan.py",
+   "size": 7102,
+   "sha256": "f5df4e6f633e74da479549ef7a6d2684964e4b65ac42c6765be42f9c7fcb7bd2",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/dac_utils.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/dac_utils.py",
+   "size": 362,
+   "sha256": "74ef0ba2c2a11ca35a7c0cc166fe88e564de01230000a0bcc8429103312ad9f0",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/metadata.json",
+   "to": "MiniMax-H3/FL2VA/audio_vae/metadata.json",
+   "size": 440,
+   "sha256": "755d0529d43b2b5c83590f6f44ca659bc68e6a21b01d5669c93e8b2965749bff",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/minimax_h3_audio_vae.py",
+   "to": "MiniMax-H3/FL2VA/audio_vae/minimax_h3_audio_vae.py",
+   "size": 3532,
+   "sha256": "63bc0dab6def69480cfd77ea820f9a9a84fc4bd6e56868e4f45ec1e1e200578f",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/audio_vae/model.safetensors",
+   "to": "MiniMax-H3/FL2VA/audio_vae/model.safetensors",
+   "size": 605429308,
+   "sha256": "37dddc2f3e6d5d5139d823d5ea283bbf304dadcb885b1ccda818aa13dade5ea2",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/model_index.json",
+   "to": "MiniMax-H3/FL2VA/model_index.json",
+   "size": 719,
+   "sha256": "d1113e0f123c69f79cd0de35ca1771606ebc3ec924270d257b771f96f584aa6b",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/processor/chat_template.json",
+   "to": "MiniMax-H3/FL2VA/processor/chat_template.json",
+   "size": 5499,
+   "sha256": "5c72a170d2a4a1a3bc5adad2e689ae28138a9700e5b8c96c0266331e86c0acce",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/processor/merges.txt",
+   "to": "MiniMax-H3/FL2VA/processor/merges.txt",
+   "size": 1671839,
+   "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/processor/preprocessor_config.json",
+   "to": "MiniMax-H3/FL2VA/processor/preprocessor_config.json",
+   "size": 390,
+   "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/processor/tokenizer.json",
+   "to": "MiniMax-H3/FL2VA/processor/tokenizer.json",
+   "size": 7032403,
+   "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/processor/tokenizer_config.json",
+   "to": "MiniMax-H3/FL2VA/processor/tokenizer_config.json",
+   "size": 11003,
+   "sha256": "a07e942ac874baa13758de8d1fbdb186683cc03416b5589e1b6671c6b3057c68",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/processor/video_preprocessor_config.json",
+   "to": "MiniMax-H3/FL2VA/processor/video_preprocessor_config.json",
+   "size": 385,
+   "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/processor/vocab.json",
+   "to": "MiniMax-H3/FL2VA/processor/vocab.json",
+   "size": 2776833,
+   "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/chat_template.json",
+   "to": "MiniMax-H3/FL2VA/text_encoder/chat_template.json",
+   "size": 5499,
+   "sha256": "5c72a170d2a4a1a3bc5adad2e689ae28138a9700e5b8c96c0266331e86c0acce",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/config.json",
+   "to": "MiniMax-H3/FL2VA/text_encoder/config.json",
+   "size": 1474,
+   "sha256": "d2dd0c60d01b9e195d9447c52da61c7302d28828524914c044d9c6e1b81d0427",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/merges.txt",
+   "to": "MiniMax-H3/FL2VA/text_encoder/merges.txt",
+   "size": 1671839,
+   "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00001-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00001-of-00014.safetensors",
+   "size": 4932328944,
+   "sha256": "6b9dfbc930e505402ae9d7e5091a9d7d656cda5f34614f01cfe70bfb0cca27cb",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00002-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00002-of-00014.safetensors",
+   "size": 4875990528,
+   "sha256": "d8bb44b4ff303fe76fe9e894022fb3dc71b15a2e716592790fe0e3c3e60478fa",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00003-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00003-of-00014.safetensors",
+   "size": 4875990552,
+   "sha256": "54f22e8b3168f8dc962fac0d313607ebf52a12b433d4cf3098a0d82d9f042940",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00004-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00004-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "ad09c74d3c13ee29b5d0d84548fd8a3424a651564eaccd519946c296e59c557f",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00005-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00005-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "fc993c8a0e2a5b0570f383e1a95dc3a1281d1b224b6f3ee908f4827941e1dfc2",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00006-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00006-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "82f05620d1f718a90c362b221d6a184ff1a0f53301d706882d3df49695fa1974",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00007-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00007-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "fb91da8cb01ff4de3eef0eab1c3e769a734b3a1aafc61734068638a0d6c86934",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00008-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00008-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "431ca56535c8781944ce3801f5eb61c45531e853ecc5846d936ebaf4761b764f",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00009-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00009-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "3825e3f4302f4d2f7d76aa7430d2ce0864fde6b9e540a5806bf0d8e38e4d9f47",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00010-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00010-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "aded5a4d1d5e22dbd8b6f79266b6eb88c840411b09527c53917a1419ace22e2f",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00011-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00011-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "3820ffe8d8d6477f6fe8d614ef3c87abb264ee39accebf43a1507b970d80946f",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00012-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00012-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "05ad2d08ce71963121c9b03f1d9ec5d7641052f4b23c6c12b80d71065eb8e98e",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00013-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00013-of-00014.safetensors",
+   "size": 4875990584,
+   "sha256": "b64f2289871261fdd1abbd3b78bcd66011b341de3dc8eeb2ed1a473ee7c8d95c",
+   "modelscope": "MiniMax/MiniMax-H3",
+   "until": "encoder"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model-00014-of-00014.safetensors",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model-00014-of-00014.safetensors",
+   "size": 3270697008,
+   "sha256": "e45b6c9998c77ee5a6577f9f47bc76416c1d4d387169e50c4c9d3134ea51b13b",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/model.safetensors.index.json",
+   "to": "MiniMax-H3/FL2VA/text_encoder/model.safetensors.index.json",
+   "size": 97831,
+   "sha256": "06c952c569285870b811989b794b9766493e280fb77fbcb957fc4e5fcf25403a",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/preprocessor_config.json",
+   "to": "MiniMax-H3/FL2VA/text_encoder/preprocessor_config.json",
+   "size": 390,
+   "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/tokenizer.json",
+   "to": "MiniMax-H3/FL2VA/text_encoder/tokenizer.json",
+   "size": 7032403,
+   "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/tokenizer_config.json",
+   "to": "MiniMax-H3/FL2VA/text_encoder/tokenizer_config.json",
+   "size": 11003,
+   "sha256": "a07e942ac874baa13758de8d1fbdb186683cc03416b5589e1b6671c6b3057c68",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/video_preprocessor_config.json",
+   "to": "MiniMax-H3/FL2VA/text_encoder/video_preprocessor_config.json",
+   "size": 385,
+   "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/text_encoder/vocab.json",
+   "to": "MiniMax-H3/FL2VA/text_encoder/vocab.json",
+   "size": 2776833,
+   "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/tokenizer/merges.txt",
+   "to": "MiniMax-H3/FL2VA/tokenizer/merges.txt",
+   "size": 1671839,
+   "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/tokenizer/tokenizer.json",
+   "to": "MiniMax-H3/FL2VA/tokenizer/tokenizer.json",
+   "size": 7032403,
+   "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/tokenizer/tokenizer_config.json",
+   "to": "MiniMax-H3/FL2VA/tokenizer/tokenizer_config.json",
+   "size": 11003,
+   "sha256": "a07e942ac874baa13758de8d1fbdb186683cc03416b5589e1b6671c6b3057c68",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/tokenizer/vocab.json",
+   "to": "MiniMax-H3/FL2VA/tokenizer/vocab.json",
+   "size": 2776833,
+   "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/attention.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/attention.py",
+   "size": 5785,
+   "sha256": "c9db8465c57f0bfb40c0194227be6e34b2c1ff7c5b5d63abca9964eed6283767",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/base_module.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/base_module.py",
+   "size": 9520,
+   "sha256": "0e7ddf5086179a306298693ac461ffcbc27ccb28dbc786b1a05060de7a3357c0",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/config.json",
+   "to": "MiniMax-H3/FL2VA/video_vae/config.json",
+   "size": 1807,
+   "sha256": "3edd2cdd1ebc823c868be55ef917e1b3b8a398fde4d3150dae44a3bf05d9f627",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/conv.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/conv.py",
+   "size": 4487,
+   "sha256": "b3adee35f27e5d372543242aa86ce5e0138f13b794b6c81f919001e3e2346723",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/flash.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/flash.py",
+   "size": 5763,
+   "sha256": "c1918463d303a16f278a670bb4f33d3f8d6f7653b0d473313ff5835699b86d04",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/func.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/func.py",
+   "size": 5840,
+   "sha256": "0612c26a65f095699cc7acd51937cd153584fa5a0476956e46a4679aa575c22d",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/klvae.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/klvae.py",
+   "size": 48594,
+   "sha256": "d05a22b4918ad303f147d6b0d0ae9038bd1af1f810a5553b04f3542ab9bcff96",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/minimax_h3_video_vae.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/minimax_h3_video_vae.py",
+   "size": 5123,
+   "sha256": "77fdea69a48485b5434f65d08096657b5d78b78b7cdf24e1241038f237720138",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/norm.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/norm.py",
+   "size": 10686,
+   "sha256": "258b120ca8d9a16366d7b811fe93eebf98fe1564db0995e8b7747229c651919a",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/normalize.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/normalize.py",
+   "size": 1200,
+   "sha256": "8db651acb9eb551c906a2850bbca8e9d851f00d07b30ccf66ceb6057da687a13",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/parallel.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/parallel.py",
+   "size": 12997,
+   "sha256": "7193522beafd65bc3dbe40b9843e360ab8da3a0bb211e9bfb67bb0d5d0e66919",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/source/config.json",
+   "to": "MiniMax-H3/FL2VA/video_vae/source/config.json",
+   "size": 1164,
+   "sha256": "66c68f541e6578ce613ce7a0fc985eb59097038829e49f7535e6d08e6d95ab12",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/source/model.safetensors",
+   "to": "MiniMax-H3/FL2VA/video_vae/source/model.safetensors",
+   "size": 10415548320,
+   "sha256": "5f0c2e161d895a9fee7645ca32d4a7e3a22b90cacfcbeba62ec999cdbbefe0d3",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/utils.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/utils.py",
+   "size": 764,
+   "sha256": "309e45e9d9e33cd5516a10eac2d207eb9f940079a6d9bbe0ee80aaaf7eb42dcd",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/vae_cnn.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/vae_cnn.py",
+   "size": 8836,
+   "sha256": "3949b701e6893bd2ea070cd5b18ed8135a7c21d884290df449b1997212d65b11",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/vae_module.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/vae_module.py",
+   "size": 1884,
+   "sha256": "9558fb302e10a619f198e12e04701c68988e897d0b627f958f33d27fd2a30d94",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/vae_processor.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/vae_processor.py",
+   "size": 8369,
+   "sha256": "32870580a1802d9163104a4d68170e35a4772106867181e1bd343dff11f87d2e",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "MiniMaxAI/MiniMax-H3",
+   "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+   "file": "FL2VA/video_vae/vae_vit.py",
+   "to": "MiniMax-H3/FL2VA/video_vae/vae_vit.py",
+   "size": 13490,
+   "sha256": "a372c28441b56ec2dbc6041dbd6ce2766c64c0e61b2c69a16594a97a11da3f58",
+   "modelscope": "MiniMax/MiniMax-H3"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": ".gitattributes",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/.gitattributes",
+   "size": 1519,
+   "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "LICENSE",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/LICENSE",
+   "size": 17604,
+   "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "README.md",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/README.md",
+   "size": 2720,
+   "sha256": "6d46f71f4c465646c4eae93bb3c36b5237d168b057e7396cd6341ba9c6ee9965"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "config.json",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/config.json",
+   "size": 604,
+   "sha256": "f619093a231fcfbcc3d035bec26c50ad864e7331a500d5c519f5045dc1e50458"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model-00001-of-00008.safetensors",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model-00001-of-00008.safetensors",
+   "size": 5345568851,
+   "sha256": "c0e29c7f35e67ff29ae1965c4fda6d5c55a52427c8cbaee01ebc7db91f35fbf6"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model-00002-of-00008.safetensors",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model-00002-of-00008.safetensors",
+   "size": 5349483016,
+   "sha256": "865f53810cb24609c5c6b5a74609cf5e5989ea9e857a4eb088bce1db393f2738"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model-00003-of-00008.safetensors",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model-00003-of-00008.safetensors",
+   "size": 5272413031,
+   "sha256": "1ddd1c2a63eaccec25270a21ae52f3ede09aa29baa07f1b738bb6c4499506e4a"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model-00004-of-00008.safetensors",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model-00004-of-00008.safetensors",
+   "size": 5358127869,
+   "sha256": "e0daab15166f7ff139926e3e4b56d826c018c5c15cccb1b3cf6cd61916c185b7"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model-00005-of-00008.safetensors",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model-00005-of-00008.safetensors",
+   "size": 5349483010,
+   "sha256": "a7c43bd1e080b593e5d5e50eccc766bc2a3be2c9930024cff23dbc6a83bd42d2"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model-00006-of-00008.safetensors",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model-00006-of-00008.safetensors",
+   "size": 5272412252,
+   "sha256": "711f2b0d2e1d51f3df6b006e2938151652f561684b5f693f2d9e44bc490a0a12"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model-00007-of-00008.safetensors",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model-00007-of-00008.safetensors",
+   "size": 5336807607,
+   "sha256": "b324203456cf1151393afb5b44e92763f5c308abfef78055f3e790fb61fad41b"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model-00008-of-00008.safetensors",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model-00008-of-00008.safetensors",
+   "size": 512733582,
+   "sha256": "93d7508c5925837c2aa8d499ebb8c3090c5295857c66c1cfe1ed41a2d03bf2ae"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "model.safetensors.index.json",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/model.safetensors.index.json",
+   "size": 84223,
+   "sha256": "229447adc46f9a477f6bf23e372b3e95af7d462c2f01fd959afbf5a7fab41573"
+  },
+  {
+   "repo": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+   "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+   "file": "quant_config.json",
+   "to": "MiniMax-H3-MLX-Argus-Calibrated-INT8/quant_config.json",
+   "size": 11004,
+   "sha256": "48a903f7dd65e7d7430b9c47bbbe827f039f5d66844345d392f0e0442c7a5bca"
+  },
+  {
+   "repo": "Comfy-Org/MiniMax-H3",
+   "revision": "7361244d1a5a44bb6d1b3e72b9b2fe3d7bba968e",
+   "file": "loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+   "to": "loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+   "size": 1956193000,
+   "sha256": "2339acdf19bfe123f46b971ea35d367a84adb85de43627e1eceafa5a5b2b111e",
+   "until": "lora"
+  }
+ ]
+}

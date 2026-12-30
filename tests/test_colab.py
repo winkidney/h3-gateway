@@ -1,0 +1,392 @@
+"""The control of the Colab machine: no network, no Colab."""
+
+import argparse
+import contextlib
+import io
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from h3_gateway import api, config
+from h3_gateway.colab import control as c
+
+LICENCE = ["us-", "europe-", "asia-northeast3"]  # what H3's licence leaves out
+BUDGET = dict(warn_balance=100, stop_balance=50, max_rate=4.0, idle_minutes=15)
+
+
+def settings(**colab):
+    return c.settings(dict(colab=config.DEFAULTS["colab"] | colab))
+
+
+class Pure(unittest.TestCase):
+    def test_usage(self):
+        text = "Current balance: 1,234.50 compute units\nUsage rate: 2.73/hr\nActive assignments: 1\n"
+        self.assertEqual(c.parse_usage(text), dict(balance=1234.5, rate=2.73, machines=1))
+        with self.assertRaises(ValueError):
+            c.parse_usage("Warning: failed")
+
+    def test_sessions(self):
+        text = ("[h3] gpu-l4-s-ass1b0-1lt51 | Hardware: L4 | Shape: Standard | Variant: GPU\n"
+                "[?] m-s-usc1a0-x | Hardware: CPU | Shape: Standard | Variant: DEFAULT\n")
+        self.assertEqual([r["name"] for r in c.parse_sessions(text)], ["h3", "?"])
+        self.assertEqual(c.parse_sessions("[colab] No active sessions found on server."), [])
+
+    def test_regions(self):
+        for name, region, no in (("gpu-l4-s-ase1b0-3e8", "asia-east1", False),
+                                 ("gpu-l4-s-ass1b0-1lt", "asia-southeast1", False),
+                                 ("gpu-l4-s-asso1b0-2y", "asia-south1", False),
+                                 ("gpu-l4-s-asne3a0-2y", "asia-northeast3", True),
+                                 ("gpu-l4-s-euw4c0-29q", "europe-west4", True),
+                                 ("gpu-l4-s-usw4a0-3ue", "us-west4", True)):
+            self.assertEqual(c.region_of(name), region)
+            self.assertEqual(c.region_blocked(region, LICENCE), no, region)
+        self.assertIsNone(c.region_of("gpu-l4-s-what-1"))
+
+    def test_frames(self):
+        self.assertEqual([api.frames(s) for s in (2, 5, 6, 8)], [56, 124, 158, 192])
+
+    def test_refuse_start(self):
+        self.assertIsNone(c.refuse_start(dict(balance=1000), "L4", 3, BUDGET))
+        self.assertIn("stop line", c.refuse_start(dict(balance=50), "L4", 1, BUDGET))
+        self.assertIn("at most", c.refuse_start(dict(balance=55), "L4", 3, BUDGET))
+        self.assertIsNone(c.refuse_start(dict(balance=55), "L4", None, BUDGET))
+        self.assertIn("at most", c.refuse_start(dict(balance=51), "L4", None, BUDGET))
+
+    def test_must_stop(self):
+        now = 100000.0
+        fine = dict(balance=500, rate=2.7, spent_today=5, deadline=now + 999, usage_at=now, started=now - 600,
+                    phase="ready", last_busy=now - 60, idle_limit=15, approved=False)
+        self.assertIsNone(c.must_stop(fine, now, BUDGET))
+        for change, words in ((dict(balance=50), "余量到了停机线"), (dict(rate=9), "每小时扣费超过上限"),
+                              (dict(deadline=now), "到了约定时间"),
+                              (dict(usage_at=now - 901), "读不到余量，无法监控费用"),
+                              (dict(last_busy=now - 901), "闲置太久"),
+                              (dict(phase="installing", started=now - 2701), "安装超时")):
+            self.assertEqual(c.STOP_WORDS(c.must_stop(fine | change, now, BUDGET)), words)
+        self.assertIsNone(c.must_stop(fine | dict(rate=18, approved=True), now, BUDGET))
+        self.assertIsNone(c.must_stop(fine | dict(deadline=None, started=now - 10**6), now, BUDGET))
+        self.assertIsNone(c.must_stop(fine | dict(last_busy=now - 901, idle_limit=60), now, BUDGET))
+        self.assertTrue(c.must_stop(fine | dict(balance=49, approved=True), now, BUDGET))
+
+    def test_reasons(self):
+        for text, why in (("[colab] Allocation refused (precondition failed). This can", "refused: too many"), ("HTTP 503 while", "HTTP 503"),
+                          ("`colab new` did not answer within 9 s", "timed out")):
+            self.assertIn(why, c.why_none(text))
+
+    def test_day(self):
+        day = c.add_sample({}, 100, "d1")
+        day = c.add_sample(day, 97, "d1")
+        day = c.add_sample(day, 1097, "d1")   # the monthly refill
+        self.assertEqual(c.add_sample(day, 1095, "d1")["spent"], 5)
+        self.assertEqual(c.add_sample(day, 1090, "d2")["spent"], 5)
+
+    def test_graph(self):
+        g = c.h3_graph("p", 960, 544, 124, 1, True, 8, first="a.png")
+        self.assertEqual(g["guide"]["inputs"]["model"], ["lora", 0])
+        self.assertEqual(g["cond"]["inputs"]["first_frame"], ["first_frame", 0])
+        for node in g.values():
+            for value in node["inputs"].values():
+                if isinstance(value, list):
+                    self.assertIn(value[0], g)
+        self.assertNotIn("lora", c.h3_graph("p", 960, 544, 124, 1, False, 20))
+
+    def test_files(self):
+        record = dict(outputs=dict(save=dict(images=[dict(filename="a.mp4", subfolder="", type="output")],
+                                             animated=[True]), x=dict(images=[dict(filename="t.png", type="temp")])))
+        self.assertEqual([r["filename"] for r in c.files_of(record)], ["a.mp4"])
+
+    def test_shipped_models(self):
+        cfg = settings()
+        for preset in cfg["presets"].values():
+            for model in preset["models"]:
+                self.assertRegex(cfg["models"][model]["sha256"], r"^[0-9a-f]{64}$")
+
+    def test_never_makes_a_machine_on_reconnect(self):
+        cfg = settings()
+        with mock.patch.object(c, "key_of", return_value=Path("/k")), \
+                mock.patch.object(c, "colab_path", return_value="/bin/colab"):
+            command = " ".join(c.master_command(cfg))
+        self.assertIn("--colab-internal-mode cmd", command)
+        self.assertIn("127.0.0.1:8288:127.0.0.1:8188", command)
+
+
+class Fake:
+    """A Colab that starts machines from a list of endpoints."""
+
+    def __init__(self, endpoints, balance=1000.0, sticky=False, hardware="L4"):
+        self.endpoints, self.balance, self.sticky, self.hardware = list(endpoints), balance, sticky, hardware
+        self.running, self.calls = {}, []
+
+    def __call__(self, *args, **kw):
+        self.calls.append(args)
+        if args[0] == "usage":
+            return (f"Current balance: {self.balance:.2f} compute units\nUsage rate: {2.7 * len(self.running):.2f}/hr\n"
+                    f"Active assignments: {len(self.running)}")
+        if args[0] == "new":
+            self.running[args[2]] = self.endpoints.pop(0)
+        if args[0] == "sessions":
+            return "\n".join(f"[{n}] {e} | Hardware: {self.hardware} | Shape: Standard | Variant: GPU"
+                             for n, e in self.running.items()) or "[colab] No active sessions found on server."
+        if args[0] == "stop" and not self.sticky:
+            if args[2] not in self.running:
+                raise c.Refused("not found")
+            del self.running[args[2]]
+        return ""
+
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cfg = settings()
+        self.cfg["machine"].update(gpus=["L4"], blocked_regions=LICENCE)
+        self.set_up = mock.Mock()
+        for name, value in (("DATA", Path(folder.name)), ("RUNTIME", Path(folder.name)), ("key_of", mock.Mock()), ("start_watch", mock.Mock()),
+                            ("set_up", self.set_up), ("unit_active", lambda: True), ("say", mock.Mock()),
+                            ("comfy", mock.Mock(side_effect=OSError))):
+            p = mock.patch.object(c, name, value)
+            p.start(), self.addCleanup(p.stop)
+        for target in ("subprocess.run", "time.sleep"):
+            p = mock.patch.object(c.subprocess if "sub" in target else c.time, target.split(".")[1])
+            p.start(), self.addCleanup(p.stop)
+        self.out = io.StringIO()
+        quiet = contextlib.redirect_stdout(self.out)
+        quiet.__enter__(), self.addCleanup(quiet.__exit__, None, None, None)
+
+    def up(self, fake, **kw):
+        args = argparse.Namespace(**(dict(who="a", preset="fl2va", gpu=None, hours=None, idle=None, wait_gpu=0, approved=False) | kw))
+        with mock.patch.object(c, "colab", fake):
+            return c.up(self.cfg, args)
+
+    def test_start_join_and_stop(self):
+        fake = Fake(["gpu-l4-s-ase1b0-1"])
+        self.assertTrue(self.up(fake)["ready"])
+        self.assertTrue(self.up(fake, who="b")["joined"])
+        self.assertEqual(sum(x[0] == "new" for x in fake.calls), 1)
+        with mock.patch.object(c, "colab", fake):
+            with self.assertRaisesRegex(c.Refused, "in use"):
+                c.down(self.cfg, False, "x")
+            self.assertTrue(c.down(self.cfg, True, "x")["stopped"])
+        self.assertEqual(fake.running, {})
+        self.assertFalse(c.describe(self.cfg)["running"])
+
+    def test_gives_back_a_blocked_region(self):
+        fake = Fake(["gpu-l4-s-usc1a0-1", "gpu-l4-s-euw4a0-2", "gpu-l4-s-ass1a0-3"])
+        self.assertEqual(self.up(fake)["region"], "asia-southeast1")
+        self.assertEqual(sum(x[0] == "stop" for x in fake.calls), 2)
+
+    def test_every_region_allowed(self):
+        self.cfg["machine"]["blocked_regions"] = []
+        self.assertEqual(self.up(Fake(["gpu-l4-s-usc1a0-1"]))["region"], "us-central1")
+        with mock.patch.object(c, "remote", return_value=mock.Mock(stdout=b"")):
+            c.zone_check(self.cfg, {})
+            self.cfg["machine"]["blocked_regions"] = ["us-"]
+            with self.assertRaisesRegex(c.Refused, "which region"):
+                c.zone_check(self.cfg, {})
+
+    def test_more_memory_for_a_t4(self):
+        fake = Fake(["gpu-t4-s-ase1b0-1"], hardware="T4")
+        self.assertEqual(self.up(fake, gpu="T4", approved=True)["gpu"], "T4")
+        self.assertIn(("new", "-s", "h3", "--gpu", "T4", "--high-mem"), fake.calls)
+        self.assertNotIn("--high-mem", c.new_args(self.cfg, "L4"))
+
+    def test_only_blocked_regions_or_wrong_gpu(self):
+        for fake in (Fake(["gpu-l4-s-usc1a0-1"] * 3), Fake(["gpu-l4-s-ase1b0-1"] * 3, hardware="T4")):
+            with self.assertRaisesRegex(c.Refused, "no usable"):
+                self.up(fake)
+            self.assertEqual(fake.running, {})
+            self.assertIsNone(c.read("state.json", None))
+
+    def test_failed_setup_stops_the_machine(self):
+        for error in (c.Refused("setup failed"), KeyboardInterrupt()):
+            self.set_up.side_effect = error
+            fake = Fake(["gpu-l4-s-ase1b0-1"])
+            with self.assertRaises(type(error)):
+                self.up(fake)
+            self.assertEqual(fake.running, {})
+
+    def test_waits_for_a_gpu(self):
+        for wait, fails, ok in ((0, 1, False), (5, 2, True)):
+            fake, left = Fake(["gpu-l4-s-ase1b0-1"]), [fails]
+
+            def busy(*args, **kw):
+                if args[0] == "new" and left[0]:
+                    left[0] -= 1
+                    raise c.Refused("Backend returned HTTP 503 while allocating L4")
+                return fake(*args, **kw)
+            with contextlib.nullcontext() if ok else self.assertRaisesRegex(c.Refused, "no L4 free now .L4 HTTP 503"):
+                self.assertTrue(self.up(busy, wait_gpu=wait)["ready"])
+            (c.DATA / "state.json").unlink(missing_ok=True)
+
+    def test_takes_the_first_gpu_that_is_free(self):
+        fake = Fake(["gpu-a100-s-ase1b0-1"], hardware="A100")
+
+        def only_a100(*args, **kw):
+            if args[0] == "new" and args[4] != "A100":
+                raise c.Refused("Backend returned HTTP 503")
+            return fake(*args, **kw)
+        with self.assertRaisesRegex(c.Refused, "A100, G4 needs"):
+            self.up(only_a100, gpu="L4,A100,G4")
+        self.assertEqual(self.up(only_a100, gpu="L4,A100,G4", approved=True)["gpu"], "A100")
+
+    def test_default_is_every_allowed_gpu_in_order(self):
+        self.cfg["machine"]["gpus"] = ["L4", "T4"]
+        for l4_free, asked, got in ((True, ["L4"], "L4"), (False, ["L4", "T4"], "T4")):
+            fake, seen = Fake([f"gpu-{got.lower()}-s-ase1b0-1"], hardware=got), []
+
+            def some(*args, **kw):
+                if args[0] == "new":
+                    seen.append(args[4])
+                    if args[4] == "L4" and not l4_free:
+                        raise c.Refused("Backend returned HTTP 503")
+                return fake(*args, **kw)
+            self.assertEqual((self.up(some)["gpu"], seen), (got, asked))
+            (c.DATA / "state.json").unlink()
+
+    def test_a_start_without_a_machine_is_no_news(self):
+        def none(*args, **kw):
+            if args[0] == "new":
+                raise c.Refused("HTTP 503")
+            return Fake([])(*args, **kw)
+        with self.assertRaisesRegex(c.Refused, "no L4 free"):
+            self.up(none)
+        self.assertEqual((c.read("events.json", []), c.read("state.json", None)), ([], None))
+
+    def test_asked_again_it_only_waits(self):
+        for queue, posts in (([[0, "id"]], 0), ([], 1)):
+            sent = []
+
+            def comfy(cfg, path, body=None, **kw):
+                if path == "/prompt":
+                    sent.append(body["prompt_id"])
+                    return dict(prompt_id=body["prompt_id"])
+                if path == "/queue":
+                    return dict(queue_running=queue, queue_pending=[])
+                return {"id": dict(outputs={}, status={})} if sent or queue else {}
+            with mock.patch.object(c, "comfy", comfy):
+                self.assertEqual(c.submit(self.cfg, {}, Path("out"), 1, "id")["files"], [])
+            self.assertEqual(len(sent), posts)
+
+    def test_a_video_that_is_cut_off(self):
+        def comfy(cfg, path, body=None, **kw):
+            if path.startswith("/view"):
+                raise ConnectionError("cut")
+            if path == "/queue":
+                return dict(queue_running=[[0, "id"]], queue_pending=[])
+            return {"id": dict(outputs=dict(save=dict(images=[dict(filename="a.mp4", type="output")])), status={})}
+        with mock.patch.object(c, "comfy", comfy), self.assertRaisesRegex(c.Refused, "lost the connection"):
+            c.submit(self.cfg, {}, c.DATA / "out", 1, "id")
+
+    def test_a_start_is_told_from_one_that_died(self):
+        self.up(Fake(["gpu-l4-s-ase1b0-1"]))
+        c.update(lambda s: s.update(phase="installing"))
+        self.assertFalse(c.describe(self.cfg)["starting"])
+        with c.locked("up"):
+            self.assertTrue(c.describe(self.cfg)["starting"])
+
+    def test_a_failed_request_that_made_a_machine(self):
+        fake = Fake([])
+
+        def lost(*args, **kw):
+            if args[0] == "new":
+                fake.running["?"] = "gpu-l4-s-ase1b0-1"
+                raise c.Refused("Backend returned HTTP 503")
+            return fake(*args, **kw)
+        with self.assertRaisesRegex(c.Refused, "counts a machine"):
+            self.up(lost, wait_gpu=30)
+        self.assertIn("不是网关启动的", c.read("events.json", [])[-1]["text"])
+
+    def test_probe(self):
+        fake = Fake(["gpu-l4-s-ase1b0-1", "gpu-l4-s-usc1a0-1"])
+
+        def some(*args, **kw):
+            if args[0] == "new" and args[4] == "H100":
+                raise c.Refused("Backend returned HTTP 503")
+            return fake(*args, **kw)
+        with mock.patch.object(c, "colab", some):
+            seen = c.probe(self.cfg, ["L4", "H100", "L4"][:2])
+            again = c.probe(self.cfg, ["L4"])
+        self.assertEqual((seen["L4"], seen["H100"]), ("free (asia-east1)", "none free"))
+        self.assertIn("licence", again["L4"])
+        self.assertEqual(fake.running, {})
+        self.assertIsNone(c.read("state.json", None))
+
+    def test_approval_and_budget(self):
+        for kw, balance, words in ((dict(gpu="H100"), 1000, "approval"),
+                                   (dict(gpu="H100", approved=True), 60, "not started"), ({}, 40, "stop line")):
+            fake = Fake(["gpu-l4-s-ase1b0-1"], balance=balance)
+            with self.assertRaisesRegex(c.Refused, words):
+                self.up(fake, **kw)
+            self.assertNotIn("new", [x[0] for x in fake.calls])
+
+    def test_someone_elses_machine(self):
+        fake = Fake([])
+        fake.running["?"] = "gpu-t4-s-ase1b0-9"
+        with self.assertRaisesRegex(c.Refused, "did not start"):
+            self.up(fake)
+        with mock.patch.object(c, "colab", fake):
+            self.assertIn("不是网关启动的", c.check(self.cfg)[0])
+            self.assertEqual(c.check(self.cfg), [])
+        self.assertIn("?", fake.running)
+
+    def test_stop_that_does_not_stop_is_told_once(self):
+        fake = Fake(["gpu-l4-s-ase1b0-1"])
+        self.up(fake)
+        fake.sticky = True
+        with mock.patch.object(c, "colab", fake):
+            for _ in range(2):
+                with self.assertRaisesRegex(c.Refused, "could not confirm"):
+                    c.stop_machine(self.cfg, "x")
+            self.assertTrue(c.describe(self.cfg)["running"])
+            self.assertEqual(sum("没能确认" in x for x in c.check(self.cfg)), 1)
+
+    def test_check_cleans_up_a_dead_start(self):
+        fake = Fake(["gpu-l4-s-ase1b0-1"])
+        self.up(fake)
+        c.update(lambda s: s.update(phase="installing"))
+        with mock.patch.object(c, "colab", fake), mock.patch.object(c, "unit_active", lambda: False):
+            c.check(self.cfg)
+        self.assertEqual(fake.running, {})
+
+    def test_low_balance_is_told_once(self):
+        fake = Fake([], balance=90)
+        with mock.patch.object(c, "colab", fake):
+            self.assertEqual([len(c.check(self.cfg)) for _ in range(2)], [1, 0])
+
+    def test_extend(self):
+        fake = Fake(["gpu-l4-s-ase1b0-1"])
+        self.up(fake, hours=1)
+        with mock.patch.object(c, "colab", fake):
+            left = c.extend(self.cfg, argparse.Namespace(hours=2))["minutes_left"]
+            self.assertIsNone(c.extend(self.cfg, argparse.Namespace(hours=None))["minutes_left"])
+        self.assertIn(left, (119, 120))
+
+    def test_no_time_limit_unless_named(self):
+        seen = self.up(Fake(["gpu-l4-s-ase1b0-1"]))
+        self.assertEqual((seen["minutes_left"], seen["idle_limit"]), (None, 15))
+        self.assertEqual(self.up(Fake([]), who="b", idle=40)["idle_limit"], 40)
+        self.assertEqual(self.up(Fake([]), who="c")["idle_limit"], 40)
+
+    def test_last_resort_on_the_machine(self):
+        """The kernel cell: releases on a stale heartbeat or a passed end, and stays without a time limit."""
+        for end, age, released in (("inf", 0, False), ("inf", 1801, True), ("1.0", 0, True)):
+            with tempfile.TemporaryDirectory() as folder:
+                beat, gone, turns = Path(folder) / "beat", mock.Mock(), [0]
+
+                def sleep(_):
+                    turns[0] += 1
+                    if turns[0] > 2:
+                        raise StopIteration
+                    os.utime(beat, (time.time() - age,) * 2)
+                code = c.KERNEL.format(deadline=end, stale=1800).replace("/content/.heartbeat", str(beat))
+                code = code.replace("from google.colab import runtime", "").replace("time.sleep", "sleep")
+                with self.assertRaises(StopIteration):
+                    exec(code, dict(runtime=gone, sleep=sleep))
+                self.assertEqual(gone.unassign.called, released, (end, age))
+
+
+if __name__ == "__main__":
+    unittest.main()
