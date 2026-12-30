@@ -1,6 +1,7 @@
 """The gateway as a systemd user service: now, and at every sign-in."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,12 @@ def systemctl(*args):
     return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, check=False)
 
 
+def path():
+    """Not this shell's: that can hold folders that are gone tomorrow."""
+    found = [str(Path(p).parent) for tool in ("colab", "ffmpeg", "nvidia-smi") if (p := shutil.which(tool))]
+    return ":".join(dict.fromkeys([str(Path.home() / ".local/bin"), "/usr/local/bin", "/usr/bin", *found]))
+
+
 def text(cfg):
     def quoted(value):
         return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
@@ -26,7 +33,7 @@ Description=MiniMax H3 for local programs, on http://127.0.0.1:{cfg['server']['p
 [Service]
 ExecStart={command}
 Environment={quoted('PYTHONPATH=' + str(Path(__file__).parents[1])).replace('$$', '$')}
-Environment={quoted('PATH=' + os.environ['PATH']).replace('$$', '$')}
+Environment={quoted('PATH=' + path()).replace('$$', '$')}
 Restart=on-failure
 RestartSec=5
 # A Colab machine that is being started is not cut off: that process finishes by itself.
