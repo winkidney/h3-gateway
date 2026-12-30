@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import datetime as dt
 import fcntl
+import io
 import os
 import secrets
 import shutil
@@ -12,7 +13,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import api, config, fetch, service, ssh_setup
+from . import api, comfy_gate, config, fetch, service, ssh_setup
 from .backends.base import Failed
 from .backends.colab import Colab
 from .backends.local import Local
@@ -113,11 +114,20 @@ def serve(cfg):
         made = api.server(cfg["server"]["port"], tasks, None, key)
     except OSError as e:
         raise SystemExit(f"port {cfg['server']['port']}: {e}") from None
+    gate = None
+    if cfg["comfy"]["enabled"]:
+        try:
+            gate = comfy_gate.server(cfg)
+        except OSError as e:
+            raise SystemExit(f"port {cfg['comfy']['port']}: {e}") from None
+        threading.Thread(target=gate.serve_forever, daemon=True).start()
     made.scheduler = Scheduler(cfg, tasks, local, *others)
     threading.Thread(target=made.scheduler.forever, daemon=True).start()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     ready = [machine.title for machine in made.scheduler.order if machine.usable()]
     say(f"H3 on http://127.0.0.1:{made.server_port}, {'with' if key else 'without'} a key; machines in this order: {', '.join(ready) or 'none'}")
+    if gate:
+        say(f"ComfyUI on http://127.0.0.1:{gate.port}, from Colab only: preset {cfg['comfy']['preset']}, cards {', '.join(cfg['comfy']['gpus'])}")
     try:
         made.serve_forever()
     except KeyboardInterrupt:
@@ -174,6 +184,21 @@ def ssh_command(cfg, args):
         raise SystemExit("stopped looking") from None
 
 
+def comfy_command(cfg, args):
+    if args.action == "up":
+        try:
+            comfy_gate.up(cfg, say)
+        except KeyboardInterrupt:
+            raise SystemExit("stopped looking; the start goes on") from None
+    elif args.action == "status":
+        say(": ".join(comfy_gate.ask(cfg)))
+    else:
+        colab = ["--config", str(cfg["path"]), "colab"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            main([*colab, "release", "--who", comfy_gate.WHO])
+        main([*colab, "down"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="h3-gateway", description=__doc__)
     parser.add_argument("--config", help="settings file (default: config.toml of the project, or $H3_GATEWAY_CONFIG)")
@@ -191,6 +216,8 @@ def main(argv=None):
     sub.add_parser("token", help="print the key a program has to send, when server.auth is on")
     group("service", "run `serve` as a user service", install="start it, now and at every sign-in", uninstall="stop and remove it")
     control.arguments(group("colab", "the Colab machine"))
+    group("comfy", "ComfyUI itself, on the Colab machine", up="start the machine and wait until it answers; it uses compute units",
+          status="whether it answers, and why not", down="stop the machine; refused while it works")
     made = group("ssh", "a Mac over SSH", plan="what `install` would do there", install="install everything, or go on with it",
                  status="how it is", uninstall="delete what `install` made there")
     made.choices["install"].add_argument("--accept-license", action="store_true", help="you accept the MiniMax H3 Community License")
@@ -207,6 +234,8 @@ def main(argv=None):
             service.install(cfg, say) if args.action == "install" else service.uninstall(say)
         elif args.command == "colab":
             control.main(cfg, args)
+        elif args.command == "comfy":
+            comfy_command(cfg, args)
         elif args.command == "ssh":
             ssh_command(cfg, args)
         elif args.command == "local":

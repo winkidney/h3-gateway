@@ -13,7 +13,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from ..colab.control import h3_graph
+from ..colab.control import OFFICIAL_PAUSE, h3_graph
 from .base import WAIT, Failed, Lost
 
 WHO = "h3-gateway"
@@ -135,7 +135,7 @@ class Colab:
             print(f"Colab did not start: {e}", flush=True)
             self.why = str(e)
             known = re.search(r"stop line|units and only|not signed in|CLI is missing|too many machines|did not start", self.why)
-            self.not_before = time.time() + (REFUSED_PAUSE if known else BOOT_PAUSE)
+            self.not_before = time.time() + (REFUSED_PAUSE if known else OFFICIAL_PAUSE if self.cfg["project"] else BOOT_PAUSE)
         except Exception:
             traceback.print_exc()
             self.why, self.not_before = "internal error; see the service's log", time.time() + REFUSED_PAUSE

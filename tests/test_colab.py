@@ -4,6 +4,8 @@ import argparse
 import contextlib
 import io
 import os
+import socket
+import sys
 import tempfile
 import time
 import unittest
@@ -11,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from h3_gateway import api, config
+from h3_gateway.colab import bridge
 from h3_gateway.colab import control as c
 
 LICENCE = ["us-", "europe-", "asia-northeast3"]  # what H3's licence leaves out
@@ -107,10 +110,25 @@ class Pure(unittest.TestCase):
     def test_never_makes_a_machine_on_reconnect(self):
         cfg = settings()
         with mock.patch.object(c, "key_of", return_value=Path("/k")), \
-                mock.patch.object(c, "colab_path", return_value="/bin/colab"):
+                mock.patch.object(c, "cli_python", return_value="/bin/python"):
             command = " ".join(c.master_command(cfg))
         self.assertIn("--colab-internal-mode cmd", command)
         self.assertIn("127.0.0.1:8288:127.0.0.1:8188", command)
+
+    def test_ipv4_comes_first(self):
+        rows = [(socket.AF_INET6, 6), (socket.AF_INET, 1), (socket.AF_INET6, 7)]
+        with mock.patch.object(bridge, "lookup", return_value=rows):
+            self.assertEqual([r[1] for r in bridge.ipv4_first("a", 443)], [1, 6, 7])
+
+
+class Commands(unittest.TestCase):
+    def test_a_request_may_clean_up_when_it_is_broken_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code = ("import signal,sys,time,pathlib\nsignal.signal(signal.SIGTERM, signal.default_int_handler)\n"
+                    "try: time.sleep(60)\nexcept KeyboardInterrupt: time.sleep(.3); pathlib.Path(sys.argv[1]).touch()")
+            with self.assertRaisesRegex(c.Refused, "did not answer within 1 s"):
+                c.run_cli([sys.executable, "-c", code, f"{folder}/clean"], "x", 1)
+            self.assertTrue(Path(folder, "clean").exists())
 
 
 class Fake:
@@ -245,6 +263,38 @@ class Flow(unittest.TestCase):
                 return fake(*args, **kw)
             self.assertEqual((self.up(some)["gpu"], seen), (got, asked))
             (c.DATA / "state.json").unlink()
+
+    def test_the_official_api(self):
+        self.cfg["machine"].update(project="my-project", gpus=["L4", "T4"])
+        fake, asked = Fake(["gpu-t4-s-ase1b0-1"], hardware="T4"), []
+
+        def official(cfg, action, ident, *rest, **kw):
+            asked.append((action, ident, *rest))
+            self.assertEqual(c.read("state.json", None)["runtime"], ident)  # known before it is asked for
+            if "L4" in rest:
+                raise c.Refused("`colab api new` failed: Colab API: NO_RUNTIMES: exhausted")
+            if action == "new":
+                fake("new", "-s", rest[0])
+        with mock.patch.object(c, "official", official):
+            self.assertEqual(self.up(fake)["gpu"], "T4")
+        self.assertEqual([(a[0], *a[2:]) for a in asked], [("new", "h3", "L4"), ("new", "h3", "T4", "high-mem")])
+        self.assertNotEqual(asked[0][1], asked[1][1])
+        self.assertRegex(asked[0][1], "^h3-[0-9a-f]{16}$")
+
+    def test_a_broken_off_official_request_is_deleted_by_its_name(self):
+        self.cfg["machine"]["project"] = "my-project"
+        for error, words in ((KeyboardInterrupt(), ""), (c.Refused("Colab API HTTP 429 RESOURCE_EXHAUSTED: quota"), "429"),
+                             (c.Refused("Colab API HTTP 403 PERMISSION_DENIED: not enabled"), "403")):
+            asked = []
+
+            def official(cfg, action, ident, *rest, **kw):
+                asked.append((action, ident))
+                if action == "new":
+                    raise error
+            with mock.patch.object(c, "official", official), self.assertRaisesRegex(type(error), words):
+                self.up(Fake([]), wait_gpu=30)
+            self.assertEqual(asked, [("new", asked[0][1]), ("delete", asked[0][1])])
+            self.assertIsNone(c.read("state.json", None))
 
     def test_a_start_without_a_machine_is_no_news(self):
         def none(*args, **kw):

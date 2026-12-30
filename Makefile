@@ -6,6 +6,7 @@ WHO ?= $(USER)
 .DEFAULT_GOAL := help
 .PHONY: help setup start stop status logs test \
 	colab-login colab-setup colab-usage colab-status colab-up colab-down colab-logs \
+	comfy-up comfy-status comfy-down \
 	mac-login mac-plan mac-install mac-status mac-uninstall local-plan local-install
 
 help: ## 列出所有命令
@@ -52,6 +53,15 @@ colab-down: ## 保存结果并关掉 Colab；有人在用时会拒绝
 
 colab-logs: ## 最近的 Colab 看守日志
 	journalctl --user -u h3-gateway-colab -n 50 --no-pager
+
+comfy-up: ## 开 ComfyUI 用的 Colab 机器并等到能用，会消耗单元
+	$(H3) comfy up
+
+comfy-status: ## ComfyUI 现在能不能用，不能用是为什么
+	$(H3) comfy status
+
+comfy-down: ## 关掉 ComfyUI 的机器；正在出片时会拒绝
+	$(H3) comfy down
 
 mac-login: ## 让本机免密登录 Mac：make mac-login HOST=用户名@机器名.local
 	@test -n "$(HOST)" || { echo "用法：make mac-login HOST=用户名@机器名.local"; exit 2; }

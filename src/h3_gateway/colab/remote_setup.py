@@ -115,7 +115,8 @@ def main():
     os.environ["PATH"] += ":/usr/local/bin:/opt/bin"
     spec = json.loads((ROOT / "spec.json").read_text())
     say("checking the machine")
-    check_machine(60e9)
+    # Models without a size here are the usual ones, which fit in 60 GB. ComfyUI and its packages take up to 20 GB.
+    check_machine(max(60e9, 20e9 + sum(m.get("size", 0) for m in spec["models"])))
     say("installing ComfyUI")
     install_comfy(spec["revision"])
     say(f"downloading {len(spec['models'])} models")

@@ -4,6 +4,7 @@
 
 - 接口是 MiniMax V2 的子集：文字、首帧、首尾帧，3–15 秒，画面尺寸跟随首帧图。
 - 每条片交给 `order` 里第一台能接的机器，默认 Colab → SSH 上的 Mac → 本机。三台默认都关着，各自在 `config.toml` 里打开。
+- 要直接用 ComfyUI 的程序，另有一个原样转发的地址，见「ComfyUI」一节。
 - 只监听 `127.0.0.1`，默认不用密钥。
 
 ## 开始
@@ -35,13 +36,18 @@ make status       # 机器和最近的任务
    enabled = true
    ```
 
-3. `make colab-setup`：检查登录和余量，不开机。看到 `ready: True` 后运行 `make start`。
+3. 接上 Colab 官方接口。不接也能用，但命令行工具的旧接口 30 秒就断开，基本只能要到 T4：
+   - 用同一个 Google 账号[新建一个 Google Cloud 项目](https://console.cloud.google.com/projectcreate)，不用绑定结算账户；
+   - 在项目里[启用 Colab API](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com)；
+   - 在 `[colab]` 里填 `project = "项目 ID"`。这条路径还没有在真机上验证。
+4. `make colab-setup`：检查登录和余量，不开机。看到 `ready: True` 后运行 `make start`。
 
 有任务时自动开机：先要 L4，没有再要 T4，同时最多一台。T4 实测开机安装约 5 分钟，512×512、3 秒一条 8.1 分钟，每小时 2.17 个单元。开机后由单独的用户服务 `h3-gateway-colab` 看守，网关停了也照样关机：
 
 - 空闲 15 分钟关机；余量到 100 个单元提醒，到 50 个关机，低于 50 不再开机。
 - 读不到余量超过 15 分钟就关机。本机关机或断网约半小时后，机器自己释放。
 - 不购买单元，也不用其他收费产品。
+- 官方接口按 4 小时和每天限制申请次数，所以没有空闲的卡时隔 4 分钟再问。申请中断或失败时，会按编号删掉可能已经开出来的机器。
 
 平时不用手动开关机。需要时：
 
@@ -99,6 +105,37 @@ make local-install
 `[local] reuse` 里已有的权重只读取。空闲显存、最近约 10 秒的占用和可用内存都达标才开始，不和别的程序抢。`uv run h3-gateway local uninstall` 只删安装时建的目录。
 
 `model = "int8"` 主模型 21.0 GB；`"int4"` 11.8 GB，画质损失更大。
+
+## ComfyUI
+
+给自己写工作流的程序用：`http://127.0.0.1:8290` 就是 Colab 机器上的 ComfyUI，网页、`/prompt`、`/upload/image`、`/view`、`/ws` 和自定义节点的接口都原样通过。只用 Colab，不会转给 Mac 或本机。
+
+```toml
+[colab]
+enabled = true
+
+[comfy]
+enabled = true
+preset = "my-preset"               # 装哪些模型和节点，默认 fl2va
+gpus = ["G4", "A100", "H100", "L4"]   # 按顺序要；默认只有 L4 和 T4
+```
+
+把卡写进 `[comfy] gpus` 就是同意它的价格。每小时约：T4 2.2、L4 2.8、G4 12.5、A100 13.5、H100 19 个单元。
+
+预设写在 `[colab.presets.<名字>]`，`models` 用 `src/h3_gateway/data/colab.toml` 里的名字，`nodes` 是要送上去的节点目录，里面的符号链接会带上实际内容。改完运行 `make start`。
+
+```bash
+make comfy-up         # 开机并等到能用；中途退出不影响开机
+make comfy-status     # 能不能用，不能用是为什么
+make comfy-down       # 关机；正在出片时会拒绝
+```
+
+- **没开机时**：一律回 503，JSON 里的 `phase` 和 `error.message` 说明原因。`POST /prompt` 和 `/upload/*` 会同时触发开机，机器好了要再发一次；只看不会开机。
+- **没有空闲的卡**：最多等 `wait_gpu_minutes` 分钟，等待不消耗单元。
+- **机器在跑别的预设**：回 503，`phase` 是 `in_use`，不打断它。反过来，这里占着机器时，视频接口的任务交给下一台。
+- **取回大批文件**：逐帧图片这类结果不要走 `/view`，用 `uv run h3-gateway colab bring <输出目录> <本机目录>`。机器只有一条 SSH 连接，离得远时每秒只有几十 KB，取大文件还会堵住别的请求；`bring` 走 Colab 的文件接口，8 路并行，中断后再运行会接着取。
+- **关机规则和上面 Colab 一样**：队列空 15 分钟就关，机器上的文件随之消失。历史记录里列出的成品会自动存到 `var/colab/outputs/`，自定义节点另外写的文件要自己及时取回。
+- 节点代码在开机时送上去，改了节点要关机再开。
 
 ## 下载
 

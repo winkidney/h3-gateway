@@ -40,6 +40,8 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 RATES = {"T4": 2.2, "L4": 2.8, "A100": 13.5, "G4": 12.5, "H100": 19.0}
 HEARTBEAT_STALE = 1800  # the machine releases itself after this long without us
 LONG_JOB = 7200         # tell the user when one job runs this long: a stuck one never counts as idle
+CLEAN_UP = 150          # for a broken-off request to end and delete its machine
+OFFICIAL_PAUSE = 240    # between rounds with the official API, which counts requests per four hours and per day
 USAGE_BLIND = 900       # stop when the balance could not be read for this long
 
 
@@ -182,7 +184,7 @@ def settings(cfg):
     given = cfg["colab"]
     shipped = tomllib.loads(resources.files("h3_gateway.data").joinpath("colab.toml").read_text(encoding="utf-8"))
     return dict(budget={k: given[k] for k in ("warn_balance", "stop_balance", "max_rate", "idle_minutes")},
-                machine=dict({k: given[k] for k in ("gpus", "high_mem", "blocked_regions", "port", "key", "outputs")},
+                machine=dict({k: given[k] for k in ("gpus", "high_mem", "blocked_regions", "port", "key", "outputs", "project")},
                              session="h3", region_tries=3),
                 comfy=shipped["comfy"], models=shipped["models"], presets=shipped["presets"] | given["presets"])
 
@@ -255,19 +257,56 @@ def colab_path():
 
 
 def colab(*args, timeout=90):
+    return run_cli([colab_path(), *args], args[0], timeout)
+
+
+def cli_python():
+    with open(colab_path(), encoding="utf-8", errors="replace") as program:
+        python = program.readline().removeprefix("#!").strip()
+    if not Path(python).is_file():
+        raise Refused("the Colab CLI has no Python of its own: uv tool install --force google-colab-cli")
+    return python
+
+
+def official(cfg, *args, timeout=60):
+    """The official API, asked with the Python and the sign-in of the CLI."""
+    return run_cli([cli_python(), str(Path(__file__).with_name("official.py")), cfg["machine"]["project"], *args], f"api {args[0]}", timeout)
+
+
+def bring(cfg, folder, out):
+    """Copy a folder of ComfyUI's results here, past the slow SSH connection."""
+    state = read(STATE, None)
+    if not state or state["phase"] != "ready":
+        raise Refused("no machine is ready")
+    update(lambda s: s.update(last_busy=time.time()))
+    return json.loads(run_cli([cli_python(), str(Path(__file__).with_name("bring.py")), cfg["machine"]["session"], folder, str(out)],
+                              "bring", 3600).splitlines()[-1])
+
+
+def run_cli(command, name, timeout):
     # Without input the CLI cannot ask for a sign-in code: it fails instead of waiting.
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL,
+                               env=os.environ | {"COLAB_CLI_ASSIGN_RETRIES": "0"}, start_new_session=True)
     try:
-        done = subprocess.run([colab_path(), *args], capture_output=True, text=True, timeout=timeout,
-                              stdin=subprocess.DEVNULL, env=os.environ | {"COLAB_CLI_ASSIGN_RETRIES": "0"})
-    except subprocess.TimeoutExpired:
-        raise Refused(f"`colab {args[0]}` did not answer within {timeout} s") from None
+        output, errors = process.communicate(timeout=timeout)
+    except BaseException as e:
+        process.terminate()  # a request for a machine takes itself back first
+        try:
+            process.communicate(timeout=CLEAN_UP)
+        except BaseException:
+            process.kill()
+            process.communicate()
+        if isinstance(e, subprocess.TimeoutExpired):
+            raise Refused(f"`colab {name}` did not answer within {timeout} s") from None
+        raise
+    done = subprocess.CompletedProcess(command, process.returncode, output, errors)
     if done.returncode:
         output = done.stderr + done.stdout
         if re.search(r"accounts\.google\.com|authorization code|EOFError|invalid_grant", output, re.I):
             raise Refused("not signed in to Colab: run `colab usage` in a terminal and follow it")
         # The reason is on stderr; stdout only says what it was doing.
         lines = [x for x in (done.stderr.strip() or done.stdout.strip()).splitlines() if x.strip()] or ["no output"]
-        raise Refused(f"`colab {args[0]}` failed: {lines[-1][:600]}")
+        raise Refused(f"`colab {name}` failed: {lines[-1][:600]}")
     return done.stdout
 
 
@@ -291,7 +330,7 @@ def control_path():
 def master_command(cfg):
     """The one connection everything shares. `cmd` mode never makes a machine when ours is gone."""
     key = key_of(cfg)
-    proxy = shlex.join([colab_path(), "ssh", "--proxy-mode", "--colab-internal-mode", "cmd",
+    proxy = shlex.join([cli_python(), str(Path(__file__).with_name("bridge.py")), "ssh", "--proxy-mode", "--colab-internal-mode", "cmd",
                         "-s", cfg["machine"]["session"], "-i", str(key)])
     options = ["ControlMaster=yes", f"ControlPath={control_path()}", "ExitOnForwardFailure=yes",
                "ServerAliveInterval=15", "ServerAliveCountMax=4", "StrictHostKeyChecking=no", "ConnectTimeout=40",
@@ -446,6 +485,11 @@ def stop_machine(cfg, reason):
         if state.get("phase") == "ready":
             save_finished(cfg, state)
     problem = ""
+    if state.get("runtime") and not state.get("endpoint"):  # broken off while it was asked for: only this name is known
+        try:
+            official(cfg, "delete", state["runtime"])
+        except Refused as e:
+            say(str(e))
     for target in (cfg["machine"]["session"], state.get("endpoint")):
         if not target:
             continue
@@ -486,8 +530,22 @@ def new_args(cfg, gpu):
             *(["--high-mem"] if gpu in cfg["machine"].get("high_mem", []) else [])]
 
 
+def ask_for(cfg, gpu, timeout=400):
+    """One request for a machine, through the official API when a project is set. Raises Refused when there is none."""
+    if not cfg["machine"]["project"]:
+        return colab(*new_args(cfg, gpu), timeout=timeout)
+    ident = "h3-" + uuid.uuid4().hex[:16]
+    update(lambda s: s.update(runtime=ident))  # first: whatever happens now, `stop_machine` can delete it
+    return official(cfg, "new", ident, cfg["machine"]["session"], gpu, *(["high-mem"] if gpu in cfg["machine"]["high_mem"] else []),
+                    timeout=timeout)
+
+
 def why_none(text):
     """Colab's reason in a few words: no GPU left is not the same as a limit on machines."""
+    if "NO_RUNTIMES" in text:
+        return "none free"
+    if "rejected accelerator" in text:
+        return "not in this plan"
     if re.search(r"precondition", text):
         return "refused: too many machines, or a usage limit"
     found = re.search(r"HTTP 50[234]", text)
@@ -495,15 +553,16 @@ def why_none(text):
 
 
 def allocate(cfg, gpus, until):
-    """The first of `gpus` Colab has free, asked again every minute until `until`. Waiting costs nothing."""
+    """The first of `gpus` Colab has free, asked again and again until `until`. Waiting costs nothing."""
+    pause = OFFICIAL_PAUSE if cfg["machine"]["project"] else 60
     while True:
         reasons = []
         for gpu in gpus:
             try:
-                colab(*new_args(cfg, gpu), timeout=400)
+                ask_for(cfg, gpu)
                 return gpu
             except Refused as e:
-                if not re.search(r"HTTP 50[234]|timed out|precondition|rejected accelerator", str(e)):
+                if not re.search(r"HTTP 50[0234]|timed out|did not answer|precondition|rejected accelerator|NO_RUNTIMES", str(e)):
                     raise
                 reasons.append(f"{gpu} {why_none(str(e))}")
             # A request that failed can still have made a machine.
@@ -511,8 +570,8 @@ def allocate(cfg, gpus, until):
                 raise Refused(f"asking for {gpu} failed, but Colab counts a machine now")
         if time.time() >= until:
             raise Refused(f"Colab has no {' or '.join(gpus)} free now ({', '.join(reasons)}); try later, or wait with --wait-gpu MINUTES")
-        say(f"{time.strftime('%H:%M')} no {' or '.join(gpus)} free ({', '.join(reasons)}); trying again in a minute")
-        time.sleep(60)
+        say(f"{time.strftime('%H:%M')} no {' or '.join(gpus)} free ({', '.join(reasons)}); trying again in {pause // 60} min")
+        time.sleep(pause)
 
 
 def new_machine(cfg, gpus, wait_minutes=0):
@@ -551,7 +610,8 @@ def send_nodes(folders):
         if not (folder / "__init__.py").is_file():
             raise Refused(f"not a folder of ComfyUI nodes: {folder}")
         packed = io.BytesIO()
-        with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+        # Links are followed: a small folder of nodes can point at a project elsewhere.
+        with tarfile.open(fileobj=packed, mode="w:gz", dereference=True) as tar:
             tar.add(folder, arcname=folder.name.replace("-", "_"),
                     filter=lambda t: None if "__pycache__" in t.name or "/.git" in t.name else t)
         remote_ok("mkdir -p /content/ComfyUI/custom_nodes && tar xzf - -C /content/ComfyUI/custom_nodes",
@@ -637,9 +697,9 @@ def probe(cfg, gpus):
             for gpu in gpus:
                 began, region, result = time.time(), None, "free"
                 try:
-                    colab(*new_args(cfg, gpu), timeout=120)
+                    ask_for(cfg, gpu, timeout=400 if cfg["machine"]["project"] else 120)
                 except Refused as e:
-                    result = "none free" if re.search(r"HTTP 50[234]|timed out|did not answer", str(e)) else str(e)[:160]
+                    result = "none free" if re.search(r"NO_RUNTIMES|HTTP 50[0234]|timed out|did not answer", str(e)) else str(e)[:160]
                 else:
                     row = next((r for r in parse_sessions(colab("sessions")) if r["name"] == session), None)
                     region = region_of(row["endpoint"]) if row else None
@@ -934,6 +994,8 @@ def arguments(sub):
     p.add_argument("--hours", type=float)
     p = add("release", help="done with it; it stops when idle")
     p.add_argument("--who", required=True)
+    p = add("bring", help="copy a folder of ComfyUI's results here, much faster than through ComfyUI's own address")
+    p.add_argument("folder", help="inside ComfyUI's output folder"), p.add_argument("out", type=Path, help="folder on this computer")
     p = add("down", help="save the results and stop it now")
     p.add_argument("--force", action="store_true"), p.add_argument("--reason", default="按要求关机")
     p = add("generate", help="one clip from a prompt and pictures, on the running machine")
@@ -993,6 +1055,8 @@ def obey(cfg, args):
         result = probe(cfg, [g.strip().upper() for g in args.gpus.split(",")])
     elif args.action == "down":
         result = down(cfg, args.force, args.reason)
+    elif args.action == "bring":
+        result = bring(cfg, args.folder, args.out.expanduser().resolve())
     elif args.action == "release":
         state = update(lambda s: s["leases"].pop(args.who, None))
         result = describe(cfg) if state else dict(running=False)
