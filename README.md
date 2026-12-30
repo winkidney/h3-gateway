@@ -11,11 +11,13 @@
 需要 Linux、`systemd` 和 [uv](https://docs.astral.sh/uv/)。
 
 ```bash
-uv sync
-cp config.example.toml config.toml        # 打开要用的机器
-uv run h3-gateway service install         # 现在运行，以后登录自动启动
-uv run h3-gateway status                  # 机器和最近的任务
+make setup        # 准备环境，生成 config.toml
+                  # 在 config.toml 里打开要用的机器，按下面「机器」一节配置
+make start        # 启动网关，以后登录自动运行；改了 config.toml 后再运行一次
+make status       # 机器和最近的任务
 ```
+
+直接运行 `make` 会列出全部命令。`make logs` 看日志，`make stop` 停掉网关。它们都是 `uv run h3-gateway …` 的简写，更多参数见 `uv run h3-gateway --help`。
 
 调用方填 `http://127.0.0.1:8289`；非要填密钥的程序随便填一段文字即可。
 
@@ -23,13 +25,17 @@ uv run h3-gateway status                  # 机器和最近的任务
 
 ### Colab
 
-需要带计算单元的 Colab 或 Google AI 套餐。
+需要带计算单元的 Colab 或 Google AI 套餐。同一个账号只在一台电脑上启用。
 
-```bash
-uv tool install google-colab-cli
-colab usage                               # 在自己的终端里登录一次
-uv run h3-gateway colab setup             # 检查登录和余量，不开机
-```
+1. `make colab-login`：打开给出的网址登录，把验证码贴回自己的终端。只做一次。
+2. 在 `config.toml` 里打开：
+
+   ```toml
+   [colab]
+   enabled = true
+   ```
+
+3. `make colab-setup`：检查登录和余量，不开机。看到 `ready: True` 后运行 `make start`。
 
 有任务时自动开机：先要 L4，没有再要 T4，同时最多一台。T4 实测开机安装约 5 分钟，512×512、3 秒一条 8.1 分钟，每小时 2.17 个单元。开机后由单独的用户服务 `h3-gateway-colab` 看守，网关停了也照样关机：
 
@@ -37,18 +43,41 @@ uv run h3-gateway colab setup             # 检查登录和余量，不开机
 - 读不到余量超过 15 分钟就关机。本机关机或断网约半小时后，机器自己释放。
 - 不购买单元，也不用其他收费产品。
 
-手动使用：`colab up --who 名字`、`status`、`generate`、`run`、`extend`、`release`、`down`、`probe`，见 `uv run h3-gateway colab --help`。`colab check` 给定时任务用，只输出新消息。
+平时不用手动开关机。需要时：
+
+```bash
+make colab-usage      # 还剩多少单元
+make colab-status     # 有没有机器在跑
+make colab-up         # 提前开机，会消耗单元
+make colab-down       # 保存结果并关机；有人在用时会拒绝
+```
+
+还有 `generate`、`run`、`extend`、`release`、`probe`，见 `uv run h3-gateway colab --help`。`colab check` 给定时任务用，只输出新消息。
 
 ### Mac（SSH）
 
-需要 Apple 芯片、macOS 14 以上、24 GB 以上内存、约 150 GB 空闲磁盘，并且 `ssh 主机名` 不用输密码就能登录。
+需要 Apple 芯片、macOS 14 以上、24 GB 以上内存、约 150 GB 空闲磁盘。同时只能用一台。
 
-```bash
-uv run h3-gateway ssh plan                # 看这台 Mac 和将要做的事
-uv run h3-gateway ssh install             # 确认许可和清单后安装；中断了再运行一次就接着装
-uv run h3-gateway ssh status
-uv run h3-gateway ssh uninstall           # 删掉整个目录
-```
+1. 在 Mac 上打开「系统设置 → 通用 → 共享 → 远程登录」。
+2. `make mac-login HOST=用户名@机器名.local`：设置免密登录，最后显示 `ok` 就行。
+3. 在 `config.toml` 里填上：
+
+   ```toml
+   [ssh]
+   enabled = true
+   host = "用户名@机器名.local"
+   ```
+
+4. 安装，然后让网关用上它：
+
+   ```bash
+   make mac-plan         # 可选：只看机器情况和要装什么
+   make mac-install      # 确认许可和清单后安装；中断了再运行一次就接着装
+   make start
+   make mac-status       # 显示 ready 就能接任务
+   ```
+
+`make mac-uninstall` 删掉 Mac 上的整个目录。不想逐项确认，用 `uv run h3-gateway ssh install --yes --accept-license`，表示接受 MiniMax H3 社区许可。
 
 全部内容都在 Mac 的 `~/h3-gateway/` 里，不用 sudo，不装 Homebrew，不留常驻服务，不开端口。引擎是 [minimax-h3-mac](https://github.com/akari-sora/minimax-h3-mac)，int8 主模型。Mac 的内存就是显存，所以权重逐层从 SSD 读，用完即放。
 
@@ -61,11 +90,13 @@ uv run h3-gateway ssh uninstall           # 删掉整个目录
 需要 NVIDIA RTX 30 系或更新的显卡和带 libx264 的 `ffmpeg`；引擎是 [tela](https://github.com/sfumato-ai/tela)。
 
 ```bash
-uv run h3-gateway local plan              # 列出会下载什么、复用什么
-uv run h3-gateway local install
+make local-plan       # 列出会下载什么、复用什么
+make local-install
 ```
 
-`[local] reuse` 里已有的权重只读取。空闲显存、最近约 10 秒的占用和可用内存都达标才开始，不和别的程序抢。`local uninstall` 只删安装时建的目录。
+再在 `config.toml` 的 `[local]` 里设 `enabled = true`，运行 `make start`。
+
+`[local] reuse` 里已有的权重只读取。空闲显存、最近约 10 秒的占用和可用内存都达标才开始，不和别的程序抢。`uv run h3-gateway local uninstall` 只删安装时建的目录。
 
 `model = "int8"` 主模型 21.0 GB；`"int4"` 11.8 GB，画质损失更大。
 

@@ -2,9 +2,9 @@
 
 在本目录执行。
 
-- `uv sync`：准备环境。
-- `uv run python -m unittest discover -s tests`：测试。需要 systemd 用户会话；不用显卡、网络、Mac 或 Colab。
-- `uv run h3-gateway status`：各台机器和最近的任务。
+- `make`：列出全部命令；`make setup` 准备环境。
+- `make test`：测试。需要 systemd 用户会话；不用显卡、网络、Mac 或 Colab。
+- `make status`：各台机器和最近的任务。
 
 规则：
 
