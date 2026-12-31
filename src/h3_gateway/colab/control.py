@@ -5,6 +5,7 @@ starts these commands as processes of their own too, so that a machine is always
 Exit status: 0 done, 2 refused or not possible, 1 a bug.
 """
 
+import argparse
 import contextlib
 import datetime as dt
 import fcntl
@@ -41,7 +42,8 @@ RATES = {"T4": 2.2, "L4": 2.8, "A100": 13.5, "G4": 12.5, "H100": 19.0}
 HEARTBEAT_STALE = 1800  # the machine releases itself after this long without us
 LONG_JOB = 7200         # tell the user when one job runs this long: a stuck one never counts as idle
 CLEAN_UP = 150          # for a broken-off request to end and delete its machine
-OFFICIAL_PAUSE = 240    # between rounds with the official API, which counts requests per four hours and per day
+WEB = "https://colab.research.google.com/#create=true"  # a new notebook
+WEB_PAUSE = 15          # between looks for the machine the user connects there
 USAGE_BLIND = 900       # stop when the balance could not be read for this long
 
 
@@ -185,7 +187,7 @@ def settings(cfg):
     shipped = tomllib.loads(resources.files("h3_gateway.data").joinpath("colab.toml").read_text(encoding="utf-8"))
     return dict(budget={k: given[k] for k in ("warn_balance", "stop_balance", "max_rate", "idle_minutes")},
                 machine=dict({k: given[k] for k in ("gpus", "high_mem", "blocked_regions", "port", "key", "outputs", "project")},
-                             session="h3", region_tries=3),
+                             session="h3"),
                 comfy=shipped["comfy"], models=shipped["models"], presets=shipped["presets"] | given["presets"])
 
 
@@ -513,7 +515,7 @@ def stop_machine(cfg, reason):
                 used = state.get("used", 0.0) + max(0.0, state.get("balance", now["balance"]) - now["balance"]) / (now["machines"] + 1)
                 if state.get("endpoint"):  # a start that never got a machine is no news
                     event(f"Colab 已关机：{reason}。这次用了约 {used:.1f} 个单元，还剩 {now['balance']:.0f} 个。")
-                if strangers := len(rows):
+                if strangers := sum(r["hardware"] != "CPU" for r in rows):
                     event(f"⚠️ 还有 {strangers} 台机器在运行，不是网关启动的，每小时扣 {now['rate']:.1f} 个单元。"
                           "没有替你关。", urgent=True)
                 return dict(stopped=True, reason=reason, used=round(used, 1), balance=now["balance"])
@@ -552,43 +554,66 @@ def why_none(text):
     return found[0] if found else "timed out" if re.search(r"timed out|did not answer", text) else "not offered"
 
 
-def allocate(cfg, gpus, until):
-    """The first of `gpus` Colab has free, asked again and again until `until`. Waiting costs nothing."""
-    pause = OFFICIAL_PAUSE if cfg["machine"]["project"] else 60
-    while True:
-        reasons = []
-        for gpu in gpus:
-            try:
-                ask_for(cfg, gpu)
-                return gpu
-            except Refused as e:
-                if not re.search(r"HTTP 50[0234]|timed out|did not answer|precondition|rejected accelerator|NO_RUNTIMES", str(e)):
-                    raise
-                reasons.append(f"{gpu} {why_none(str(e))}")
-            # A request that failed can still have made a machine.
-            if usage()["machines"]:
-                raise Refused(f"asking for {gpu} failed, but Colab counts a machine now")
-        if time.time() >= until:
-            raise Refused(f"Colab has no {' or '.join(gpus)} free now ({', '.join(reasons)}); try later, or wait with --wait-gpu MINUTES")
-        say(f"{time.strftime('%H:%M')} no {' or '.join(gpus)} free ({', '.join(reasons)}); trying again in {pause // 60} min")
-        time.sleep(pause)
+def allocate(cfg, gpus):
+    """The first of `gpus` Colab has free. Each is asked for once: programs that kept asking got their accounts blocked."""
+    reasons = []
+    for gpu in gpus:
+        try:
+            ask_for(cfg, gpu)
+            return gpu
+        except Refused as e:
+            if not re.search(r"HTTP 50[0234]|timed out|did not answer|precondition|rejected accelerator|NO_RUNTIMES", str(e)):
+                raise
+            reasons.append(f"{gpu} {why_none(str(e))}")
+        # A request that failed can still have made a machine.
+        if usage()["machines"]:
+            raise Refused(f"asking for {gpu} failed, but Colab counts a machine now")
+    raise Refused(f"Colab gave no {' or '.join(gpus)} ({', '.join(reasons)}); connect one at {WEB} instead, and run this without --ask")
 
 
-def new_machine(cfg, gpus, wait_minutes=0):
+def new_machine(cfg, gpus):
     """A machine with a GPU that was asked for, in a region the settings allow."""
-    session, tries = cfg["machine"]["session"], cfg["machine"]["region_tries"]
-    seen, until = [], time.time() + wait_minutes * 60
-    for _ in range(tries):
-        gpu = allocate(cfg, gpus, until)
-        row = next((r for r in parse_sessions(colab("sessions")) if r["name"] == session), None)
-        if row:
-            region = region_of(row["endpoint"])
-            wrong = gpu.lower() not in row["hardware"].lower()
-            if not wrong and not (region and region_blocked(region, cfg["machine"]["blocked_regions"])):
-                return dict(row, region=region, gpu=gpu)
-            seen.append(f"{gpu}: {row['hardware'] if wrong else region}")
-        colab("stop", "-s", session)
-    raise Refused(f"no usable {' or '.join(gpus)} after {tries} tries (got: {', '.join(seen) or 'nothing'})")
+    session = cfg["machine"]["session"]
+    gpu = allocate(cfg, gpus)
+    row = next((r for r in parse_sessions(colab("sessions")) if r["name"] == session), None)
+    region = row and region_of(row["endpoint"])
+    if row and gpu.lower() in row["hardware"].lower() and not (region and region_blocked(region, cfg["machine"]["blocked_regions"])):
+        return dict(row, region=region, gpu=gpu)
+    raise Refused(f"no usable {gpu} (got: {row['hardware'] + ' in ' + str(region) if row else 'nothing'})")
+
+
+def from_web(cfg, wait_minutes, take, before):
+    """The machine with a GPU that the user connects on Colab's page. This only reads the list and asks for nothing.
+    One that was there before may hold the user's own work, and what is taken over is deleted in the end: only with `take`.
+    `before`: how many machines Colab counted at the start; a list that shows fewer may come from a failed request."""
+    until, told, looked = time.time() + wait_minutes * 60, False, False
+    while True:
+        rows, why, first = [], "", not looked
+        try:
+            rows = parse_sessions(colab("sessions"))
+            looked = looked or len(rows) >= before
+        except Refused as e:
+            if re.search(r"not signed in|CLI is missing", str(e)):
+                raise
+            why = f"; the last look failed: {e}"
+        # One under our own name is left from a start whose state was lost.
+        found = [dict(r, gpu=g, region=region_of(r["endpoint"])) for r in rows if r["name"] in ("?", cfg["machine"]["session"])
+                 for g in RATES if g in r["hardware"].upper().split()]
+        if len(found) > 1:
+            raise Refused(f"{len(found)} machines with a GPU run ({', '.join(r['endpoint'] for r in found)}); end all but one on Colab's page")
+        if found:
+            if first and not take and found[0]["name"] == "?":
+                raise Refused(f"a machine with a {found[0]['gpu']} runs already ({found[0]['endpoint']}); if it holds nothing you need, add --take: "
+                              "it is then taken over, and deleted when idle. Otherwise end it on Colab's page first")
+            return found[0]
+        if time.time() >= until:
+            raise Refused(f"no machine with a GPU was connected; connect one at {WEB} and run this again{why}")
+        if not told:
+            told = True
+            say(f"waiting up to {wait_minutes:g} min for a machine. In the browser, with the Google account of the Colab CLI:\n"
+                f"  1. open {WEB}\n  2. Runtime > Change runtime type: choose the GPU, save\n"
+                "  3. press Connect, and leave the page open until the machine is ready here\nUnits are used from the moment it connects.")
+        time.sleep(WEB_PAUSE)
 
 
 def zone_check(cfg, state):
@@ -627,6 +652,8 @@ def up(cfg, args):
     if not preset:
         raise Refused(f"no preset {args.preset}; there are: {', '.join(cfg['presets'])}")
     budget = cfg["budget"]
+    if args.gpu and not args.ask:
+        raise Refused("the card is chosen on Colab's page; --gpu goes with --ask")
     gpus = [g.strip().upper() for g in (args.gpu or ",".join(cfg["machine"]["gpus"])).split(",")]
     hours, idle = args.hours, args.idle or budget["idle_minutes"]
     with locked("up", wait=False):
@@ -635,29 +662,40 @@ def up(cfg, args):
             if state["preset"] != args.preset or (args.gpu and state["gpu"] not in gpus):
                 raise Refused(f"it already runs {state['preset']} on {state['gpu']} for "
                               f"{', '.join(state['leases']) or 'nobody'}; stop it first or use that")
+            if args.hours:
+                raise Refused("it runs already; change its time limit with `extend --hours`")
             if state["phase"] != "ready":
                 raise Refused("it is still being set up; look with `status`")
             update(lambda s: (s["leases"].update({args.who: time.time()}), s.update(last_busy=time.time(), idle_limit=args.idle or s["idle_limit"])))
             return dict(describe(cfg), joined=True)
-        if not args.approved:
+        if args.ask and not args.approved:
             if extra := [g for g in gpus if g not in cfg["machine"]["gpus"]]:
                 raise Refused(f"{', '.join(extra)} needs the user's approval (allowed: {', '.join(cfg['machine']['gpus'])})")
         now = usage()
-        if now["machines"]:  # one at a time, whoever started it
+        if args.ask and now["machines"]:  # one at a time, whoever started it
             raise Refused(f"{now['machines']} machine(s) the gateway did not start are running already; see `colab sessions`")
-        if why := refuse_start(now, max(gpus, key=lambda g: RATES.get(g, 19)), hours, budget):
+        # Which card the user will connect is not known yet: at least an hour of the cheapest.
+        if why := refuse_start(now, max(gpus, key=lambda g: RATES.get(g, 19)), hours, budget) if args.ask else refuse_start(now, "T4", None, budget):
             raise Refused("not started: " + why)
         for folder in preset.get("nodes", []):
             if not (Path(folder).expanduser() / "__init__.py").is_file():
                 raise Refused(f"not a folder of ComfyUI nodes: {folder}")
         key_of(cfg)
-        say(f"asking Colab for {" or ".join(gpus)} …")
+        found = None if args.ask else from_web(cfg, args.wait, args.take, now["machines"])
+        if found:
+            now = usage()  # the wait may have been long
+            if why := refuse_start(now, found["gpu"], None, budget):
+                raise Refused(f"not taken over: {why}. It uses units and nobody watches it: end it on Colab's page now")
+        say(f"taking over the {found['gpu']} …" if found else f"asking Colab for {' or '.join(gpus)} …")
         began = time.time()
         # Written first: if this process dies now, the routine still finds and stops the machine.
-        write(STATE, new_state(cfg, now, gpus[0], args.preset, args.who, hours, idle, args.approved))
+        # A card the user connected is approved by that.
+        write(STATE, new_state(cfg, now, found["gpu"] if found else gpus[0], args.preset, args.who, hours, idle, args.approved or found)
+              | dict(endpoint=found and found["endpoint"]))
         try:
-            machine = new_machine(cfg, gpus, args.wait_gpu)
-            # Time counts from here: waiting for a GPU costs nothing.
+            if found:
+                official(cfg, "adopt", found["endpoint"], cfg["machine"]["session"])
+            machine = found or new_machine(cfg, gpus)
             update(lambda s: s.update(endpoint=machine["endpoint"], region=machine["region"], gpu=machine["gpu"], phase="connecting",
                                       started=time.time(), deadline=hours and time.time() + hours * 3600))
             say(f"{machine['hardware']} in {machine['region'] or 'an unnamed region'}; connecting …")
@@ -808,6 +846,21 @@ while True:
 """
 
 
+def ours(state, seen):
+    """(whether our machine is still there, how many share the costs). A notebook without a GPU costs next to nothing."""
+    if seen["machines"] < 2 and not state.get("endpoint"):
+        return seen["machines"] > 0, 1
+    if not seen["machines"]:
+        return False, 1
+    try:
+        rows = parse_sessions(colab("sessions"))
+    except Refused:
+        rows = []
+    if len(rows) != seen["machines"]:  # an empty list is also what a failed request prints
+        return True, seen["machines"]
+    return any(r["endpoint"] == state.get("endpoint") for r in rows), max(1, sum(r["hardware"] != "CPU" for r in rows))
+
+
 def watch(cfg):
     """Runs as a user service while a machine is up: connection, balance, idle time, deadline.
 
@@ -843,11 +896,11 @@ def watch(cfg):
             except Refused as e:
                 say(str(e))
             else:
-                share = max(1, seen["machines"])  # Colab only tells the sum of all machines
+                there, share = ours(state, seen)  # Colab only tells the sum of all machines
                 state = update(lambda s: s.update(
                     used=s.get("used", 0.0) + max(0.0, s["balance"] - seen["balance"]) / share, balance=seen["balance"],
                     rate=round(seen["rate"] / share, 2), spent_today=seen["spent_today"], usage_at=time.time())) or state
-                if state["phase"] != "allocating" and seen["machines"] == 0:  # Google took it back
+                if state["phase"] != "allocating" and not there:  # Google took it back
                     with locked("state"):
                         (DATA / STATE).unlink(missing_ok=True)
                     event("Colab 机器被 Google 收回了，没保存的文件已丢失。需要的话重新启动。", urgent=True)
@@ -970,6 +1023,20 @@ def check(cfg):
 
 # ---------- command line ----------
 
+def positive(text):
+    value = float(text)
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError("has to be more than 0")
+    return value
+
+
+def limits(p):
+    """How long this one machine may run, and which it may be."""
+    p.add_argument("--take", action="store_true", help="also a machine that runs already; whatever is on it is deleted in the end")
+    p.add_argument("--hours", type=positive, help="stop this long after it was taken over, also in the middle of a job; without it there is no time limit")
+    p.add_argument("--idle", type=positive, metavar="MINUTES", help="stop after this long without a job (default: idle_minutes)")
+
+
 def arguments(sub):
     """The commands, added to the ones of `h3-gateway colab`."""
     def add(name, **kw):
@@ -982,16 +1049,18 @@ def arguments(sub):
     add("check", help="for a routine: prints only what is new")
     add("watch", help="what the user service runs while a machine is up")
     add("tidy", help="clean up after a start that died, and make sure a running machine is watched")
-    p = add("up", help="start the machine, or join it")
+    p = add("up", help="take over the machine the user connects on Colab's page, or join the one that runs")
     p.add_argument("--who", required=True, help="who uses it: a person, program or project")
-    p.add_argument("--preset", default="fl2va"), p.add_argument("--gpu", help="one, or several in order: L4,A100 (default: all of `gpus`)"), p.add_argument("--hours", type=float, help="stop after this long; without it there is no time limit")
-    p.add_argument("--idle", type=float, metavar="MINUTES", help="stop after this long without a job (default: idle_minutes)")
-    p.add_argument("--wait-gpu", type=float, default=0, metavar="MINUTES", help="keep trying while none is free")
-    p.add_argument("--approved", action="store_true", help="only for a card the user approved for this start")
+    p.add_argument("--preset", default="fl2va"), p.add_argument("--gpu", help="with --ask: one, or several in order: L4,A100 (default: all of `gpus`)")
+    limits(p)
+    p.add_argument("--wait", type=float, default=30, metavar="MINUTES", help="how long to wait for the machine the user connects")
+    p.add_argument("--ask", action="store_true", help="ask Colab for a machine instead, once; only when the user wants that")
+    p.add_argument("--approved", action="store_true", help="with --ask: only for a card the user approved for this start")
     p = add("probe", help="which GPUs are free now; asks for each and gives it back")
-    p.add_argument("--gpus", default="T4,L4,G4,A100,H100")
-    p = add("extend", help="end so many hours from now; without --hours, no time limit")
-    p.add_argument("--hours", type=float)
+    p.add_argument("--gpus", required=True, help="like T4,L4; each is a real request, so not again and again")
+    p = add("extend", help="change the limits of the running machine; without any option, no time limit")
+    p.add_argument("--hours", type=positive, help="end so many hours from now, sooner or later than before")
+    p.add_argument("--idle", type=positive, metavar="MINUTES", help="stop after this long without a job; leaves the time limit as it is")
     p = add("release", help="done with it; it stops when idle")
     p.add_argument("--who", required=True)
     p = add("bring", help="copy a folder of ComfyUI's results here, much faster than through ComfyUI's own address")
@@ -1092,10 +1161,14 @@ def extend(cfg, args):
     state = read(STATE, None)
     if not state:
         raise Refused("nothing is running")
-    now = usage()
-    if why := refuse_start(now, state["gpu"], args.hours, cfg["budget"]):
-        raise Refused("not extended: " + why)
-    update(lambda s: s.update(deadline=args.hours and time.time() + args.hours * 3600))
+    change = dict(idle_limit=args.idle) if args.idle else {}
+    if args.hours or not args.idle:
+        end = args.hours and time.time() + args.hours * 3600
+        sooner = end and (not state["deadline"] or end < state["deadline"])
+        if not sooner and (why := refuse_start(usage(), state["gpu"], args.hours, cfg["budget"])):
+            raise Refused("not extended: " + why)
+        change["deadline"] = end
+    update(lambda s: s.update(change))
     return describe(cfg)
 
 

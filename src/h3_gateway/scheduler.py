@@ -9,13 +9,13 @@ import traceback
 from . import files
 from .api import Refuse
 from .backends.base import WAIT, Failed, Lost
-from .backends.colab import HOPELESS
 
 ATTEMPTS = 3
 OVERHEAD = {"local": 40, "colab": 60, "ssh": 120}  # seconds of a clip that do not grow with it
-# Seconds per million pixels (width x height x frames) until real clips have been timed. L4 is a careful guess, the
-# others are measured.
-RATES = {"local:int8": 2.5, "local:int4": 3.5, "colab:T4": 46.0, "colab:L4": 10.0, "ssh:int8": 25.0}
+# Seconds per million pixels (width x height x frames) until real clips have been timed. On Colab only
+# the T4 is measured; the others are careful guesses.
+RATES = {"local:int8": 2.5, "local:int4": 3.5, "ssh:int8": 25.0,
+         "colab:T4": 46.0, "colab:L4": 10.0, "colab:A100": 3.0, "colab:G4": 3.0, "colab:H100": 3.0}
 SAVE_AGAIN = 10         # seconds until a result that could not be written is written again
 CALLER_WAIT = 7200      # callers give up on a clip after two hours
 
@@ -108,15 +108,6 @@ class Scheduler:
                 for task in self.tasks.having("queued"):
                     if time.time() - task["updated"] > limit:
                         self.tasks.change(task["id"], status="failed", error=self.reason())
-            self.fail_the_hopeless()
-
-    def fail_the_hopeless(self):
-        """Clips that only Colab could make, when Colab cannot be used until the user does something about it."""
-        for machine in self.order:
-            if machine.name == "colab" and machine.usable() and HOPELESS.search(machine.why):
-                for task in self.tasks.having("queued"):
-                    if not any(m.usable() and self.fits(m, task) for m in self.order if m is not machine):
-                        self.tasks.change(task["id"], status="failed", error=machine.why)
 
     def reason(self):
         parts = [f"{m.title}: {m.why}" for m in self.order if m.usable() and m.why]

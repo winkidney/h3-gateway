@@ -6,6 +6,7 @@ can be deleted whatever happens. Once made, it is noted as a session of the CLI,
 
     official.py PROJECT new ID SESSION GPU [high-mem]
     official.py PROJECT delete ID
+    official.py "" adopt ENDPOINT SESSION      a machine that runs already, by its name in the CLI's list; needs no project
 The last line on stderr says why something failed.
 """
 
@@ -96,17 +97,19 @@ def note_session(state, name, info):
     for _ in range(10):
         for row in state.client.list_assignments():
             way = row.runtime_proxy_info
-            if row.endpoint == info.get("endpoint") or way and way.url.rstrip("/") == info["url"].rstrip("/"):
+            if row.endpoint == info.get("endpoint") or way and way.url.rstrip("/") == info.get("url", "").rstrip("/"):
                 state.store.add(SessionState(name=name, token=way.token, url=way.url, endpoint=row.endpoint, token_expires_at=way.expires_at(),
                                              variant="GPU", accelerator=row.accelerator.value, machine_shape=row.machine_shape.name))
                 return
         time.sleep(3)
-    raise Failed("the machine was made, but the Colab CLI does not list it")
+    raise Failed("the machine is there, but the Colab CLI does not list it")
 
 
 def main(project, action, ident, *rest):
     from colab_cli.common import state
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    if action == "adopt":
+        return note_session(state, rest[0], dict(endpoint=ident))
     api = Api(state.client.session, project)
     if action == "delete":
         return api.delete(ident)

@@ -76,6 +76,9 @@ class Case(unittest.TestCase):
     def trouble(self, **reasons):
         (self.top / "colab/fail.json").write_text(json.dumps(reasons))
 
+    def ready(self, gpu="L4"):
+        files.write(self.top / "colab/state.json", dict(running=True, ready=True, phase="ready", preset="fl2va", gpu=gpu, used=0, watched=True))
+
     def go(self):
         (self.engine / "go").touch()
 
@@ -255,9 +258,6 @@ class Order(Case):
     def made(self, task_id):
         return self.tasks.path(task_id, "video.mp4").read_bytes().split()[0].decode()
 
-    def ready(self, gpu="L4"):
-        files.write(self.top / "colab/state.json", dict(running=True, ready=True, phase="ready", preset="fl2va", gpu=gpu, used=0, watched=True))
-
     def finish(self, *tasks):
         self.until(lambda: all(self.status(t) == "succeeded" for t in tasks))
         return [self.made(t) for t in tasks]
@@ -272,27 +272,30 @@ class Order(Case):
             self.assertEqual(self.finish(self.add(duration=3)), [first])
 
     def test_the_first_clip_waits_for_colab_and_the_next_do_not(self):
-        (self.top / "colab/slow").touch()
+        self.ready()
+        path = self.top / "colab/state.json"
+        files.write(path, files.read(path, None) | dict(ready=False, starting=True, phase="installing"))
         first, second, third = (self.add(duration=3) for _ in range(3))
         self.until(lambda: self.status(second) == self.status(third) == "succeeded")
         self.assertEqual((self.status(first), {self.made(second), self.made(third)}), ("queued", {"mac", "local"}))
-        (self.top / "colab/slow").unlink()
+        self.ready()
         self.assertEqual(self.finish(first), ["colab"])
-        self.assertEqual(len(self.calls("up")), 1)
 
-    def test_colab_is_passed_over(self):
-        for up in ("Colab has no L4 or T4 free now", "not started: balance 50 is at or below the stop line 50", "not signed in to Colab"):
-            with self.subTest(up):
-                self.trouble(up=[up])
-                self.colab.not_before = 0
-                self.assertEqual(self.finish(self.add(duration=3)), ["mac"])
+    def test_without_a_machine_colab_is_passed_over(self):
+        self.assertEqual(self.finish(self.add(duration=3)), ["mac"])
+        self.assertEqual(self.calls("up"), [])
+
+    def test_any_card_the_user_connects(self):
+        for gpu in ("A100", "G4", "H100"):
+            self.ready(gpu)
+            self.assertEqual(self.finish(self.add(duration=3)), ["colab"])
+            self.until(lambda: not self.scheduler.jobs, step=False)
 
     def test_a_long_clip_does_not_go_to_a_t4(self):
         self.ready("T4")
         self.assertEqual(self.finish(self.add(duration=15), self.add(duration=3, resolution="480P")), ["mac", "colab"])
 
     def test_the_last_one_left(self):
-        self.trouble(up=["Colab has no L4 or T4 free now"] * 9)
         (self.mac / "offline").touch()
         self.assertEqual(self.finish(self.add(duration=3)), ["local"])
 
@@ -454,9 +457,10 @@ class OnlyColab(Case):
     installed, on = False, ("colab",)
 
     def test_one_machine(self):
+        self.ready()
         tasks = [self.add(duration=3) for _ in range(3)]
         self.until(lambda: all(self.status(t) == "succeeded" for t in tasks))
-        self.assertEqual((len(self.calls("up")), len(self.calls("run"))), (1, 3))
+        self.assertEqual((self.calls("up"), len(self.calls("run"))), ([], 3))
         run = self.calls("run")[0]
         self.assertEqual(run[run.index("--prompt-id") + 1], tasks[0])
         self.assertTrue({"--first", "--last"} <= set(run))
@@ -477,21 +481,27 @@ class OnlyColab(Case):
         self.assertEqual(self.refused(), 429)
 
     def test_a_lost_machine_gives_its_task_back(self):
+        self.ready()
         self.trouble(run=["the machine was stopped before this finished"])
         task = self.add(duration=3)
+        self.until(lambda: self.tasks.get(task)["attempts"] == 1 and self.status(task) == "queued")
+        self.until(lambda: not self.scheduler.jobs, step=False)
+        self.ready()  # the user connects another
         self.until(lambda: self.status(task) == "succeeded")
-        self.assertEqual((self.tasks.get(task)["attempts"], len(self.calls("up"))), (2, 2))
+        self.assertEqual((self.tasks.get(task)["attempts"], self.calls("up")), (2, []))
 
     def test_a_broken_connection_is_no_lost_machine(self):
+        self.ready()
         self.trouble(run=["lost the connection to the machine", "urllib.error.URLError: <urlopen error refused>"])
         task = self.add(duration=3)
         with mock.patch.object(colab, "RETRY", .01):
             self.until(lambda: self.status(task) == "succeeded")
-        self.assertEqual((self.tasks.get(task)["attempts"], len(self.calls("up"))), (1, 1))
+        self.assertEqual((self.tasks.get(task)["attempts"], len(self.calls("run"))), (1, 3))
         self.assertEqual({r[r.index("--prompt-id") + 1] for r in self.calls("run")}, {task})
         self.assertEqual(self.scheduler.speed.rows, {})  # only the last part of it was timed
 
     def test_the_watcher_saved_it(self):
+        self.ready()
         task = self.add(duration=3)
         kept = self.top / f"var/colab/outputs/2026/{task[:8]}-h3.mp4"
         kept.parent.mkdir(parents=True)
@@ -500,27 +510,21 @@ class OnlyColab(Case):
         self.until(lambda: self.status(task) == "succeeded")
         self.assertEqual((self.tasks.path(task, "video.mp4").read_bytes(), kept.read_bytes()), (b"saved", b"saved"))
 
-    def test_no_gpu_free(self):
-        self.trouble(up=["Colab has no L4 or T4 free now"] * 9)
+    def test_a_clip_never_asks_for_a_machine(self):
         task = self.add(duration=3)
-        self.until(lambda: self.colab.why and not self.colab.booting)
         for _ in range(5):
             self.scheduler.step()
-        self.assertEqual((self.status(task), len(self.calls("up"))), ("queued", 1))  # it pauses before the next try
+        self.assertEqual((self.status(task), self.calls("up")), ("queued", []))
         self.tasks.rows[task]["updated"] -= 91 * 60
         self.scheduler.stuck_since -= 91 * 60
-        self.colab.not_before = 0  # one more failed start does not begin the count again
         self.scheduler.step()
-        self.until(lambda: not self.colab.booting, step=False)
-        self.assertEqual(len(self.calls("up")), 2)
-        self.scheduler.step()
-        self.assertEqual(self.status(task), "failed")
-        self.assertIn("no L4 or T4", self.tasks.get(task)["error"])
+        self.assertEqual((self.status(task), self.calls("up")), ("failed", []))
+        self.assertIn("connect one at https://colab.research.google.com/", self.tasks.get(task)["error"])
 
-    def test_the_stop_line_fails_waiting_tasks_at_once(self):
-        self.trouble(up=["not started: balance 50 is at or below the stop line 50"])
-        tasks = [self.add(duration=3) for _ in range(2)]
-        self.until(lambda: all(self.status(t) == "failed" for t in tasks))
+    def test_a_card_that_is_too_slow_is_named(self):
+        self.ready("T4")
+        self.assertEqual(self.colab.offer(["colab:A100"]), "colab:T4")
+        self.assertIn("T4 that runs is too slow", self.colab.why)
 
     def test_other_work_on_the_machine_is_left_alone(self):
         files.write(self.top / "colab/state.json", dict(running=True, ready=True, phase="ready", preset="ref2va", gpu="L4", used=1))
@@ -557,14 +561,6 @@ class OnlyColab(Case):
     def trouble_left(self):
         return any(files.read(self.top / "colab/fail.json", {"": [1]}).values())
 
-    def test_signed_in_again(self):
-        self.trouble(up=["not signed in to Colab"])
-        first = self.add(duration=3)
-        self.until(lambda: self.status(first) == "failed")
-        self.scheduler.admit(api.parse(request("first_frame", duration=3))[0])
-        second = self.add(duration=3)
-        self.until(lambda: self.status(second) == "succeeded")
-
     def test_a_restart_asks_for_the_same_clip(self):
         task = self.add(duration=3)
         self.tasks.change(task, status="running", backend="colab", key="colab:T4", started=time.time(), attempts=1)
@@ -597,19 +593,6 @@ class Restart(Case):
                                       headers={"Content-Type": "application/json"})
         with DIRECT.open(sent, timeout=5) as reply:
             return json.loads(reply.read())
-
-    def test_a_starting_machine_is_still_watched(self):
-        self.address(colab=True)
-        files.write(self.cfg["data"] / "installed.json", ["engine"])
-        (self.engine / "installed.json").unlink()  # only Colab is left
-        (self.top / "colab/slow").touch()
-        self.serve()
-        self.ask("/v2/video_generation", request("first_frame", duration=3))
-        self.until(lambda: self.calls("up"), step=False)
-        self.gateway.kill()
-        self.gateway.wait()
-        (self.top / "colab/slow").unlink()
-        self.until(lambda: (self.top / "colab/watched").exists(), step=False)
 
     def test_unread_weights_are_checked_at_the_start(self):
         self.address()

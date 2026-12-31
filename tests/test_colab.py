@@ -175,7 +175,7 @@ class Flow(unittest.TestCase):
         quiet.__enter__(), self.addCleanup(quiet.__exit__, None, None, None)
 
     def up(self, fake, **kw):
-        args = argparse.Namespace(**(dict(who="a", preset="fl2va", gpu=None, hours=None, idle=None, wait_gpu=0, approved=False) | kw))
+        args = argparse.Namespace(**(dict(who="a", preset="fl2va", gpu=None, hours=None, idle=None, wait=0, ask=True, take=False, approved=False) | kw))
         with mock.patch.object(c, "colab", fake):
             return c.up(self.cfg, args)
 
@@ -192,9 +192,10 @@ class Flow(unittest.TestCase):
         self.assertFalse(c.describe(self.cfg)["running"])
 
     def test_gives_back_a_blocked_region(self):
-        fake = Fake(["gpu-l4-s-usc1a0-1", "gpu-l4-s-euw4a0-2", "gpu-l4-s-ass1a0-3"])
-        self.assertEqual(self.up(fake)["region"], "asia-southeast1")
-        self.assertEqual(sum(x[0] == "stop" for x in fake.calls), 2)
+        fake = Fake(["gpu-l4-s-usc1a0-1", "gpu-l4-s-ass1a0-3"])
+        with self.assertRaisesRegex(c.Refused, "no usable L4 .got: L4 in us-central1"):
+            self.up(fake)
+        self.assertEqual((fake.running, sum(x[0] == "new" for x in fake.calls)), ({}, 1))  # not asked again
 
     def test_every_region_allowed(self):
         self.cfg["machine"]["blocked_regions"] = []
@@ -212,7 +213,7 @@ class Flow(unittest.TestCase):
         self.assertNotIn("--high-mem", c.new_args(self.cfg, "L4"))
 
     def test_only_blocked_regions_or_wrong_gpu(self):
-        for fake in (Fake(["gpu-l4-s-usc1a0-1"] * 3), Fake(["gpu-l4-s-ase1b0-1"] * 3, hardware="T4")):
+        for fake in (Fake(["gpu-l4-s-usc1a0-1"]), Fake(["gpu-l4-s-ase1b0-1"], hardware="T4")):
             with self.assertRaisesRegex(c.Refused, "no usable"):
                 self.up(fake)
             self.assertEqual(fake.running, {})
@@ -226,18 +227,108 @@ class Flow(unittest.TestCase):
                 self.up(fake)
             self.assertEqual(fake.running, {})
 
-    def test_waits_for_a_gpu(self):
-        for wait, fails, ok in ((0, 1, False), (5, 2, True)):
-            fake, left = Fake(["gpu-l4-s-ase1b0-1"]), [fails]
+    def test_asks_once(self):
+        asked = []
 
-            def busy(*args, **kw):
-                if args[0] == "new" and left[0]:
-                    left[0] -= 1
-                    raise c.Refused("Backend returned HTTP 503 while allocating L4")
-                return fake(*args, **kw)
-            with contextlib.nullcontext() if ok else self.assertRaisesRegex(c.Refused, "no L4 free now .L4 HTTP 503"):
-                self.assertTrue(self.up(busy, wait_gpu=wait)["ready"])
-            (c.DATA / "state.json").unlink(missing_ok=True)
+        def busy(*args, **kw):
+            if args[0] == "new":
+                asked.append(args[4])
+                raise c.Refused("Backend returned HTTP 503 while allocating")
+            return Fake([])(*args, **kw)
+        with self.assertRaisesRegex(c.Refused, "gave no L4 or T4 .L4 HTTP 503, T4 HTTP 503.*https://colab.research"):
+            self.up(busy, gpu="L4,T4", approved=True)
+        self.assertEqual(asked, ["L4", "T4"])
+
+    def web(self, fake, after=1, **kw):
+        """`up` as the user means it: a machine shows up in the list after some looks."""
+        looks, adopted = [after], []
+
+        def page(*args, **how):
+            self.assertNotEqual(args[0], "new")
+            if args[0] == "sessions":
+                looks[0] -= 1
+                if looks[0] == -1 and fake.endpoints:
+                    fake.running["?"] = fake.endpoints.pop(0)
+            if args[0] == "stop" and args[2] in fake.running.values() and not fake.sticky:  # by its other name
+                fake.running = {n: e for n, e in fake.running.items() if e != args[2]}
+                return ""
+            return fake(*args, **how)
+
+        def official(cfg, action, endpoint, session, **how):
+            adopted.append((action, endpoint, session))
+            self.assertEqual(c.read("state.json", None)["endpoint"], endpoint)  # known first: it can be stopped whatever happens
+            if self.adopts:
+                raise self.adopts
+            fake.running[session] = fake.running.pop("?")
+        with mock.patch.object(c, "official", official):
+            return self.up(page, **dict(ask=False, wait=30) | kw), adopted
+
+    adopts = None
+
+    def test_takes_over_a_machine_from_the_web(self):
+        fake = Fake(["gpu-a100-s-usw1b0-1"], hardware="A100")
+        self.cfg["machine"]["blocked_regions"] = []
+        seen, adopted = self.web(fake, after=3)
+        self.assertEqual((seen["gpu"], seen["region"], seen["ready"], seen["idle_limit"]), ("A100", "us-west1", True, 30))
+        self.assertEqual(adopted, [("adopt", "gpu-a100-s-usw1b0-1", "h3")])
+        self.assertTrue(c.read("state.json", None)["approved"])  # max_rate is not for a card the user chose
+        self.assertIn(c.WEB, "".join(str(x) for x in c.say.call_args_list))
+        with mock.patch.object(c, "colab", fake):
+            self.assertTrue(c.down(self.cfg, True, "x")["stopped"])
+        self.assertEqual(fake.running, {})
+
+    def test_a_failure_after_taking_over_deletes_the_machine(self):
+        self.cfg["machine"]["blocked_regions"] = []
+        for adopts, set_up in ((c.Refused("not listed"), None), (None, c.Refused("setup failed")), (None, KeyboardInterrupt())):
+            self.adopts, self.set_up.side_effect = adopts, set_up
+            fake = Fake(["gpu-a100-s-usw1b0-1"], hardware="A100")
+            with self.assertRaises((c.Refused, KeyboardInterrupt)):
+                self.web(fake)
+            self.assertEqual((fake.running, c.read("state.json", None)), ({}, None))
+
+    def test_what_is_not_taken_over(self):
+        for running, hardware, words in (({}, "A100", "was connected"), ({"?": "m-s-usw1b0-1"}, "CPU", "was connected"),
+                                         ({"?": "gpu-a-1", "h3": "gpu-a-2"}, "A100", "2 machines")):
+            fake = Fake([], hardware=hardware)
+            fake.running = dict(running)
+            with self.assertRaisesRegex(c.Refused, words):
+                self.web(fake, wait=0)
+            self.assertEqual((fake.running, c.read("state.json", None)), (running, None))  # not ours: left alone
+        fake = Fake(["gpu-l4-s-ase1b0-1"])
+        with self.assertRaisesRegex(c.Refused, "runs already .*--take"):  # perhaps the user's own work
+            self.web(fake, after=0)
+        self.assertEqual((list(fake.running), c.read("state.json", None)), (["?"], None))
+        with self.assertRaisesRegex(c.Refused, "nobody watches it"):
+            self.web(Fake(["gpu-a-1"], balance=60, hardware="A100"))
+        with self.assertRaisesRegex(c.Refused, "stop line"):
+            self.web(Fake(["gpu-a-1"], balance=40, hardware="A100"))
+        with self.assertRaisesRegex(c.Refused, "chosen on Colab's page"):
+            self.web(Fake([]), gpu="A100")
+
+    def test_one_that_runs_already_only_when_named(self):
+        self.assertTrue(self.web(Fake(["gpu-l4-s-ase1b0-1"], balance=60), after=0, take=True)[0]["ready"])
+
+    def test_is_it_still_there(self):
+        rows = ("[h3] gpu-a | Hardware: A100 | Shape: Standard | Variant: GPU\n", "[?] m-s | Hardware: CPU | Shape: Standard | Variant: DEFAULT\n",
+                "[?] gpu-b | Hardware: T4 | Shape: Standard | Variant: GPU\n")
+        for text, machines, expected in ((rows[0], 1, (True, 1)), (rows[0] + rows[1], 2, (True, 1)), (rows[0] + rows[2], 2, (True, 2)),
+                                         (rows[1], 1, (False, 1)), ("", 1, (True, 1)), ("", 0, (False, 1))):
+            with mock.patch.object(c, "colab", return_value=text):
+                self.assertEqual(c.ours(dict(endpoint="gpu-a"), dict(machines=machines)), expected)
+
+    def test_a_failed_look_is_not_the_end(self):
+        fake, fails = Fake(["gpu-l4-s-ase1b0-1"]), [c.Refused("`colab sessions` failed: 502"), None]
+        real = c.parse_sessions
+
+        def rows(text):
+            if fails and (error := fails.pop(0)):
+                raise error
+            return real(text)
+        with mock.patch.object(c, "parse_sessions", rows):
+            self.assertEqual(self.web(fake, after=2)[0]["gpu"], "L4")
+        with mock.patch.object(c, "colab", side_effect=["", "[?] gpu-b | Hardware: T4 | Shape: x"]), \
+                self.assertRaisesRegex(c.Refused, "runs already"):  # an empty list, though one was counted
+            c.from_web(self.cfg, 30, False, 1)
 
     def test_takes_the_first_gpu_that_is_free(self):
         fake = Fake(["gpu-a100-s-ase1b0-1"], hardware="A100")
@@ -292,7 +383,7 @@ class Flow(unittest.TestCase):
                 if action == "new":
                     raise error
             with mock.patch.object(c, "official", official), self.assertRaisesRegex(type(error), words):
-                self.up(Fake([]), wait_gpu=30)
+                self.up(Fake([]))
             self.assertEqual(asked, [("new", asked[0][1]), ("delete", asked[0][1])])
             self.assertIsNone(c.read("state.json", None))
 
@@ -301,7 +392,7 @@ class Flow(unittest.TestCase):
             if args[0] == "new":
                 raise c.Refused("HTTP 503")
             return Fake([])(*args, **kw)
-        with self.assertRaisesRegex(c.Refused, "no L4 free"):
+        with self.assertRaisesRegex(c.Refused, "gave no L4"):
             self.up(none)
         self.assertEqual((c.read("events.json", []), c.read("state.json", None)), ([], None))
 
@@ -346,7 +437,7 @@ class Flow(unittest.TestCase):
                 raise c.Refused("Backend returned HTTP 503")
             return fake(*args, **kw)
         with self.assertRaisesRegex(c.Refused, "counts a machine"):
-            self.up(lost, wait_gpu=30)
+            self.up(lost)
         self.assertIn("不是网关启动的", c.read("events.json", [])[-1]["text"])
 
     def test_probe(self):
@@ -410,13 +501,28 @@ class Flow(unittest.TestCase):
         fake = Fake(["gpu-l4-s-ase1b0-1"])
         self.up(fake, hours=1)
         with mock.patch.object(c, "colab", fake):
-            left = c.extend(self.cfg, argparse.Namespace(hours=2))["minutes_left"]
-            self.assertIsNone(c.extend(self.cfg, argparse.Namespace(hours=None))["minutes_left"])
+            left = c.extend(self.cfg, argparse.Namespace(hours=2, idle=None))["minutes_left"]
+            seen = c.extend(self.cfg, argparse.Namespace(hours=None, idle=5))  # the time limit stays
+            self.assertEqual((seen["idle_limit"], seen["minutes_left"]), (5, left))
+            seen = c.extend(self.cfg, argparse.Namespace(hours=None, idle=None))
+            self.assertEqual((seen["idle_limit"], seen["minutes_left"]), (5, None))
+            fake.balance = 51  # less than an hour is left: shorter is always allowed, longer is not
+            self.assertIn(c.extend(self.cfg, argparse.Namespace(hours=1, idle=None))["minutes_left"], (59, 60))
+            with self.assertRaisesRegex(c.Refused, "not extended"):
+                c.extend(self.cfg, argparse.Namespace(hours=2, idle=None))
+        with self.assertRaisesRegex(c.Refused, "extend --hours"):
+            self.up(fake, hours=2)
         self.assertIn(left, (119, 120))
+
+    def test_limits_of_one_machine(self):
+        self.cfg["machine"]["blocked_regions"] = []
+        seen = self.web(Fake(["gpu-a100-s-usw1b0-1"], hardware="A100"), hours=3, idle=60)[0]
+        self.assertEqual(seen["idle_limit"], 60)
+        self.assertIn(seen["minutes_left"], (179, 180))
 
     def test_no_time_limit_unless_named(self):
         seen = self.up(Fake(["gpu-l4-s-ase1b0-1"]))
-        self.assertEqual((seen["minutes_left"], seen["idle_limit"]), (None, 15))
+        self.assertEqual((seen["minutes_left"], seen["idle_limit"]), (None, 30))
         self.assertEqual(self.up(Fake([]), who="b", idle=40)["idle_limit"], 40)
         self.assertEqual(self.up(Fake([]), who="c")["idle_limit"], 40)
 

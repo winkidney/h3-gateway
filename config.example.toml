@@ -13,25 +13,23 @@ crf = 10                    # quality of the video (lower is better): callers ta
 
 [colab]                     # one Colab machine; it uses compute units
 enabled = false
-gpus = ["L4", "T4"]         # asked for in this order
+gpus = ["L4", "T4"]         # only for `colab up --ask`, in this order; else you choose the card on Colab's page
 clip_minutes = 120
 warn_balance = 100          # tell the user once when the balance falls to this
 stop_balance = 50           # stop the machine here, and never start below it
-max_rate = 4.0              # units per hour; a machine that costs more is stopped
-idle_minutes = 15           # stop after this long without a clip
+max_rate = 4.0              # units per hour; one from `--ask` that costs more is stopped
+idle_minutes = 30           # stop after this long without a clip; `--idle` changes it for one machine
 high_mem = ["T4"]           # ask for more system memory with these: H3 is offloaded to it
 blocked_regions = []        # e.g. ["us-", "europe-"]: machines there are given back
 port = 8288                 # its ComfyUI on this computer
 key = "~/.ssh/h3_gateway_colab_ed25519"   # used for Colab only; made if missing
-project = ""                # ID of a Google Cloud project with the Colab API: needed to get most cards, see README.md
+project = ""                # ID of a Google Cloud project with the Colab API: only for `colab up --ask`, see README.md
 outputs = ""                # finished files are also saved here; empty: var/colab/outputs
 
 [comfy]                     # ComfyUI itself, passed through from the Colab machine; needs [colab] enabled
 enabled = false
 port = 8290                 # http://127.0.0.1:<port>
 preset = "fl2va"            # which models and nodes the machine gets
-gpus = ["L4", "T4"]         # asked for in this order; also G4, A100 and H100. Naming one here approves its price
-wait_gpu_minutes = 30       # keep asking this long while none is free; waiting costs nothing
 
 [ssh]                       # a Mac with Apple silicon
 enabled = false

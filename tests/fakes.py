@@ -31,12 +31,6 @@ args = sys.argv[1:]
 def read(name, default):
     return json.loads((home / name).read_text()) if (home / name).exists() else default
 with open(home / "calls", "a") as f: f.write(json.dumps(args) + "\\n")
-if args[0] == "up" and (home / "slow").exists():
-    import time
-    (home / "state.json").write_text(json.dumps(dict(running=True, ready=False, phase="installing", preset="fl2va", gpu="T4", used=0, starting=True)))
-    while (home / "slow").exists(): time.sleep(.05)
-    print("connecting", file=sys.stderr, flush=True); print("x", flush=True)
-    (home / "watched").touch()
 fail = read("fail.json", {})
 if fail.get(args[0]):
     why = fail[args[0]].pop(0)
@@ -50,9 +44,6 @@ elif args[0] == "tidy" and (home / "state.json").exists():
     out = read("state.json", {}) | dict(watched=True)
     if out["ready"]: (home / "state.json").write_text(json.dumps(out))
     elif not out.get("starting"): (home / "state.json").unlink()
-elif args[0] == "up":
-    out = dict(running=True, ready=True, phase="ready", preset="fl2va", gpu=args[args.index("--gpu") + 1].split(",")[-1], used=0, watched=True)
-    (home / "state.json").write_text(json.dumps(out))
 elif args[0] == "run":
     folder = Path(args[args.index("--out") + 1]); folder.mkdir()
     (folder / "x.mp4").write_bytes(b"colab video"); out = dict(files=[str(folder / "x.mp4")])

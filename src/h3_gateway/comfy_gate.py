@@ -1,8 +1,8 @@
 """ComfyUI's own address on this computer, whether its Colab machine runs or not.
 
 While the machine is ready, a connection is handed through byte for byte: pages, uploads, results, the websocket and the
-routes of custom nodes all work as on ComfyUI itself. Without a machine the answer is 503 and says why, and a prompt or
-an upload starts one. Looking never does: only work may cost units. No other machine ever stands in.
+routes of custom nodes all work as on ComfyUI itself. Without a machine the answer is 503 and says why. No request ever
+starts one: the user connects it on Colab's page. No other machine ever stands in.
 """
 
 import http.client
@@ -13,28 +13,24 @@ import socket
 import socketserver
 import threading
 import time
-import traceback
 
 from . import files
 from .backends.base import Failed
 from .backends.colab import Colab
+from .colab.control import WEB
 
 WHO = "comfy"
 MAX_HEAD = 64 * 1024
 BLOCK = 256 * 1024
 DRAIN, DRAIN_SECONDS = 256 * 1024**2, 20  # how much of a refused body is read, so that the caller gets to see the answer
-STARTS = re.compile(r"(/api)?/(prompt|upload/[a-z]+)")
-PAUSE = 60  # after a start that failed
-WORDS = dict(connecting="connecting to the machine", installing="installing ComfyUI and the models")
+WORDS = dict(allocating="getting the machine", connecting="connecting to the machine", installing="installing ComfyUI and the models")
 
 
 class Machine:
-    """The Colab machine as the gate sees it, and the start of one."""
+    """The Colab machine as the gate sees it."""
 
     def __init__(self, cfg):
-        self.cfg, self.colab, self.lock = cfg["comfy"], Colab(cfg), threading.Lock()
-        self.port = cfg["colab"]["port"]
-        self.booting, self.why, self.not_before = False, "", 0.0
+        self.cfg, self.colab, self.port = cfg["comfy"], Colab(cfg), cfg["colab"]["port"]
 
     def look(self):
         """(phase, words); the phase is `ready` when connections can go through. Read from the file: this runs for
@@ -42,34 +38,9 @@ class Machine:
         state = files.read(self.colab.state, None)
         if state and state["preset"] != self.cfg["preset"]:
             return "in_use", f"the Colab machine runs {state['preset']} for other work; it stops by itself when idle"
-        if state and state["phase"] != "allocating":
+        if state:
             return state["phase"], f"{WORDS.get(state['phase'], state['phase'])} ({state['gpu']})"
-        if state or self.booting:
-            return "starting", f"asking Colab for {' or '.join(self.cfg['gpus'])}, up to {self.cfg['wait_gpu_minutes']} minutes"
-        if self.why:
-            return "failed", f"the last start failed: {self.why}"
-        return "off", "no machine runs; a prompt or an upload starts one"
-
-    def start(self):
-        with self.lock:
-            if self.booting or time.monotonic() < self.not_before or self.look()[0] not in ("off", "failed"):
-                return
-            self.booting, self.why = True, ""
-        threading.Thread(target=self.boot, daemon=True).start()
-
-    def boot(self):
-        try:
-            # Naming a card in [comfy] gpus is the user's approval of it; the balance limits hold all the same.
-            self.colab.control("up", "--who", WHO, "--preset", self.cfg["preset"], "--gpu", ",".join(self.cfg["gpus"]),
-                               "--wait-gpu", str(self.cfg["wait_gpu_minutes"]), "--approved")
-        except Exception as e:
-            self.why = str(e) if isinstance(e, Failed) else "internal error; see the service's log"
-            self.not_before = time.monotonic() + PAUSE
-            print(f"ComfyUI on Colab did not start: {e}", flush=True)
-            if not isinstance(e, Failed):
-                traceback.print_exc()
-        finally:
-            self.booting = False
+        return "off", f"no machine runs; connect one at {WEB}, then run `h3-gateway comfy up`"
 
 
 def copy(source, target):
@@ -109,14 +80,14 @@ class Handler(socketserver.BaseRequestHandler):
                 return self.refuse(431, "too_large", "the request's headers are too long")
         first, _, rest = head.partition(b"\r\n")
         try:
-            method, path, _ = first.decode("ascii").split(" ")
+            _, _, _ = first.decode("ascii").split(" ")
             headers = http.client.parse_headers(io.BytesIO(rest))
         except (ValueError, http.client.HTTPException):
             return self.refuse(400, "bad_request", "this is not HTTP")
         size = headers.get("Content-Length", "")
         sent = len(head) - head.index(b"\r\n\r\n") - 4
         self.unread = int(size) - sent if re.fullmatch(r"[0-9]{1,15}", size) and "Expect" not in headers else 0
-        # A web page the user has open could otherwise start a machine, or read results by pointing its own name here.
+        # A web page the user has open could otherwise use the machine, or read results by pointing its own name here.
         # Later requests on the same connection are not seen here; ComfyUI itself refuses a foreign Origin.
         hosts = self.server.hosts
         if headers.get("Host") not in hosts or headers.get("Origin") not in (None, *(f"http://{h}" for h in hosts)):
@@ -129,10 +100,7 @@ class Handler(socketserver.BaseRequestHandler):
             except OSError:
                 return self.refuse(503, "reconnecting", "the connection to the machine is being restored", 5)
             return self.through(upstream, head)
-        if method == "POST" and STARTS.fullmatch(path.split("?")[0]):
-            machine.start()
-            phase, words = machine.look()
-        return self.refuse(503, phase, words + ("" if phase in ("off", "failed", "in_use") else "; send this again when it is ready"), 15)
+        return self.refuse(503, phase, words + ("" if phase in ("off", "in_use") else "; send this again when it is ready"), 15)
 
     def through(self, upstream, head):
         with upstream:
@@ -176,11 +144,11 @@ def server(cfg, machine=None):
 
 # ---------- the commands ----------
 
-def ask(cfg, method="GET", path="/system_stats"):
+def ask(cfg):
     """(phase, words) from the running gate."""
     line = http.client.HTTPConnection("127.0.0.1", cfg["comfy"]["port"], timeout=60)
     try:
-        line.request(method, path, body=b"{}" if method == "POST" else None, headers={"Content-Type": "application/json"})
+        line.request("GET", "/system_stats")
         answer = line.getresponse()
         body = answer.read()
         if answer.status != 503:
@@ -193,14 +161,15 @@ def ask(cfg, method="GET", path="/system_stats"):
         line.close()
 
 
-def up(cfg, say):
-    """Start the machine and wait. The service does the work: ending this command does not end the start."""
+def up(cfg, say, start):
+    """`start` takes over the machine the user connects. Asked first: a machine is no use while the gateway is off."""
     phase, words = ask(cfg)
-    if phase in ("off", "failed"):
-        phase, words = ask(cfg, "POST", "/prompt")
+    if phase == "off":
+        start()
+        phase, words = ask(cfg)
     told = None
     while phase != "ready":
-        if phase in ("off", "failed", "in_use"):
+        if phase in ("off", "in_use"):
             raise Failed(words)
         if words != told:
             say(words)

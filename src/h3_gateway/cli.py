@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import api, comfy_gate, config, fetch, service, ssh_setup
 from .backends.base import Failed
-from .backends.colab import Colab
+from .backends.colab import NONE, Colab
 from .backends.local import Local
 from .backends.ssh import Ssh
 from .colab import control
@@ -127,7 +127,7 @@ def serve(cfg):
     ready = [machine.title for machine in made.scheduler.order if machine.usable()]
     say(f"H3 on http://127.0.0.1:{made.server_port}, {'with' if key else 'without'} a key; machines in this order: {', '.join(ready) or 'none'}")
     if gate:
-        say(f"ComfyUI on http://127.0.0.1:{gate.port}, from Colab only: preset {cfg['comfy']['preset']}, cards {', '.join(cfg['comfy']['gpus'])}")
+        say(f"ComfyUI on http://127.0.0.1:{gate.port}, from Colab only: preset {cfg['comfy']['preset']}")
     try:
         made.serve_forever()
     except KeyboardInterrupt:
@@ -147,7 +147,7 @@ def machines(cfg):
         else:
             try:
                 state = Colab(cfg).machine()
-                yield "Colab", f"{state['gpu']}, {state['phase']}, used {state['used']} units" if state else "ready; no machine runs"
+                yield "Colab", f"{state['gpu']}, {state['phase']}, used {state['used']} units" if state else NONE
             except Failed as e:
                 yield "Colab", str(e)
 
@@ -186,10 +186,15 @@ def ssh_command(cfg, args):
 
 def comfy_command(cfg, args):
     if args.action == "up":
+        limits = [x for name in ("hours", "idle") if (value := getattr(args, name)) for x in (f"--{name}", str(value))]
+        take = ["--take"] if args.take else []
+        if limits and comfy_gate.ask(cfg)[0] != "off":
+            raise SystemExit("a machine runs already; change its limits with `h3-gateway colab extend`")
         try:
-            comfy_gate.up(cfg, say)
+            comfy_gate.up(cfg, say, lambda: main(["--config", str(cfg["path"]), "colab", "up", "--who", comfy_gate.WHO,
+                                                  "--preset", cfg["comfy"]["preset"], *limits, *take]))
         except KeyboardInterrupt:
-            raise SystemExit("stopped looking; the start goes on") from None
+            raise SystemExit("broken off; `h3-gateway colab status` tells whether a machine runs") from None
     elif args.action == "status":
         say(": ".join(comfy_gate.ask(cfg)))
     else:
@@ -216,8 +221,9 @@ def main(argv=None):
     sub.add_parser("token", help="print the key a program has to send, when server.auth is on")
     group("service", "run `serve` as a user service", install="start it, now and at every sign-in", uninstall="stop and remove it")
     control.arguments(group("colab", "the Colab machine"))
-    group("comfy", "ComfyUI itself, on the Colab machine", up="start the machine and wait until it answers; it uses compute units",
+    made = group("comfy", "ComfyUI itself, on the Colab machine", up="take over the machine you connect on Colab's page, and wait until it answers",
           status="whether it answers, and why not", down="stop the machine; refused while it works")
+    control.limits(made.choices["up"])
     made = group("ssh", "a Mac over SSH", plan="what `install` would do there", install="install everything, or go on with it",
                  status="how it is", uninstall="delete what `install` made there")
     made.choices["install"].add_argument("--accept-license", action="store_true", help="you accept the MiniMax H3 Community License")

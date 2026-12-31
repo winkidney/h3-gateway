@@ -2,10 +2,12 @@
 
 H3 := uv run h3-gateway
 WHO ?= $(USER)
+LIMITS = $(if $(HOURS),--hours $(HOURS)) $(if $(IDLE),--idle $(IDLE))
+WEB = $(LIMITS) $(if $(TAKE),--take)
 
 .DEFAULT_GOAL := help
 .PHONY: help setup start stop status logs test \
-	colab-login colab-setup colab-usage colab-status colab-up colab-down colab-logs \
+	colab-login colab-setup colab-usage colab-status colab-up colab-limits colab-down colab-logs \
 	comfy-up comfy-status comfy-down \
 	mac-login mac-plan mac-install mac-status mac-uninstall local-plan local-install
 
@@ -44,8 +46,11 @@ colab-usage: ## 还剩多少计算单元
 colab-status: ## Colab 现在有没有机器在跑
 	$(H3) colab status
 
-colab-up: ## 提前开 Colab 机器，会消耗单元；WHO=名字 可改使用者
-	$(H3) colab up --who "$(WHO)"
+colab-up: ## 等你在网页连接 Colab 机器，然后接管；可加 HOURS=最长小时 IDLE=空闲分钟 WHO=名字
+	$(H3) colab up --who "$(WHO)" $(WEB)
+
+colab-limits: ## 改正在运行的机器：HOURS=从现在起几小时后关 IDLE=空闲几分钟关；都不填则取消时限
+	$(H3) colab extend $(LIMITS)
 
 colab-down: ## 保存结果并关掉 Colab；有人在用时会拒绝
 	@$(H3) colab release --who "$(WHO)" >/dev/null
@@ -54,8 +59,8 @@ colab-down: ## 保存结果并关掉 Colab；有人在用时会拒绝
 colab-logs: ## 最近的 Colab 看守日志
 	journalctl --user -u h3-gateway-colab -n 50 --no-pager
 
-comfy-up: ## 开 ComfyUI 用的 Colab 机器并等到能用，会消耗单元
-	$(H3) comfy up
+comfy-up: ## 等你在网页连接机器，接管给 ComfyUI 用并等到能用；可加 HOURS= IDLE=
+	$(H3) comfy up $(WEB)
 
 comfy-status: ## ComfyUI 现在能不能用，不能用是为什么
 	$(H3) comfy status

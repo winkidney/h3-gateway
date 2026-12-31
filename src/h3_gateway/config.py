@@ -7,12 +7,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDER = ["colab", "ssh", "local"]
-CARDS = {"T4", "L4", "G4", "A100", "H100"}
 DEFAULTS = dict(
     server=dict(port=8289, data="var", auth=False, token_file="", keep_days=7, wait_minutes=90, crf=10),
-    colab=dict(enabled=False, gpus=["L4", "T4"], clip_minutes=120, warn_balance=100, stop_balance=50, max_rate=4.0, idle_minutes=15,
+    colab=dict(enabled=False, gpus=["L4", "T4"], clip_minutes=120, warn_balance=100, stop_balance=50, max_rate=4.0, idle_minutes=30,
                high_mem=["T4"], blocked_regions=[], port=8288, key="~/.ssh/h3_gateway_colab_ed25519", outputs="", project="", presets={}),
-    comfy=dict(enabled=False, port=8290, preset="fl2va", gpus=["L4", "T4"], wait_gpu_minutes=30),
+    comfy=dict(enabled=False, port=8290, preset="fl2va"),
     ssh=dict(enabled=False, host="", folder="h3-gateway", free_ram_mib=14336, clip_minutes=120),
     local=dict(enabled=False, model="int8", reuse=["~/Models/shared"], free_vram_mib=4500, max_gpu_percent=30,
                free_ram_mib=8192, clip_minutes=120, spark=False),
@@ -39,12 +38,8 @@ def load(path=None):
         raise SystemExit(f"{path}: local.model has to be int8 or int4")
     if not cfg["colab"]["gpus"] or set(cfg["colab"]["gpus"]) - {"L4", "T4"}:
         raise SystemExit(f"{path}: colab.gpus can only be L4 and T4; other cards need the user's approval each time")
-    if not cfg["comfy"]["gpus"] or set(map(str, cfg["comfy"]["gpus"])) - CARDS:
-        raise SystemExit(f"{path}: comfy.gpus can be {', '.join(sorted(CARDS))}")
     if cfg["comfy"]["enabled"] and not cfg["colab"]["enabled"]:
         raise SystemExit(f"{path}: [comfy] runs on Colab only, so [colab] has to be enabled too")
-    if cfg["comfy"]["wait_gpu_minutes"] < 0:
-        raise SystemExit(f"{path}: comfy.wait_gpu_minutes cannot be negative")
     if cfg["colab"]["stop_balance"] < 0 or cfg["colab"]["idle_minutes"] < 1:
         raise SystemExit(f"{path}: colab.stop_balance and colab.idle_minutes cannot be switched off")
     if not re.fullmatch(r"([a-z][a-z0-9-]{4,28}[a-z0-9])?", cfg["colab"]["project"]):

@@ -76,6 +76,21 @@ class Official(unittest.TestCase):
             o.Api(session := Session(), "p").new("h3-1", "H100")
         self.assertEqual(session.did(), ["runtimespecs"])
 
+    def test_a_machine_from_the_web_becomes_a_session(self):
+        way = types.SimpleNamespace(url="https://b", token="t", expires_at=lambda: 9)
+        row = types.SimpleNamespace(endpoint="gpu-a100-1", runtime_proxy_info=way, accelerator=types.SimpleNamespace(value="A100"),
+                                    machine_shape=types.SimpleNamespace(name="STANDARD"))
+        state = types.SimpleNamespace(client=mock.Mock(), store=mock.Mock())
+        state.client.list_assignments.return_value = [types.SimpleNamespace(endpoint="other", runtime_proxy_info=way), row]
+        made = {"colab_cli": mock.Mock(), "colab_cli.common": types.SimpleNamespace(state=state),
+                "colab_cli.state": types.SimpleNamespace(SessionState=dict)}
+        with mock.patch.dict("sys.modules", made):
+            o.main("", "adopt", "gpu-a100-1", "h3")
+            got = state.store.add.call_args.args[0]
+            self.assertEqual((got["name"], got["endpoint"], got["accelerator"], got["token"]), ("h3", "gpu-a100-1", "A100", "t"))
+            with self.assertRaisesRegex(o.Failed, "does not list it"):
+                o.main("", "adopt", "gone", "h3")
+
 
 if __name__ == "__main__":
     unittest.main()

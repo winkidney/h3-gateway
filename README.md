@@ -36,27 +36,43 @@ make status       # 机器和最近的任务
    enabled = true
    ```
 
-3. 接上 Colab 官方接口。不接也能用，但命令行工具的旧接口 30 秒就断开，基本只能要到 T4：
-   - 用同一个 Google 账号[新建一个 Google Cloud 项目](https://console.cloud.google.com/projectcreate)，不用绑定结算账户；
-   - 在项目里[启用 Colab API](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com)；
-   - 在 `[colab]` 里填 `project = "项目 ID"`。这条路径还没有在真机上验证。
-4. `make colab-setup`：检查登录和余量，不开机。看到 `ready: True` 后运行 `make start`。
+3. `make colab-setup`：检查登录和余量，不开机。看到 `ready: True` 后运行 `make start`。
 
-有任务时自动开机：先要 L4，没有再要 T4，同时最多一台。T4 实测开机安装约 5 分钟，512×512、3 秒一条 8.1 分钟，每小时 2.17 个单元。开机后由单独的用户服务 `h3-gateway-colab` 看守，网关停了也照样关机：
+**机器由你在网页上申请，网关负责接管、监控和关机。** 网关不会自己申请：反复自动申请的账号有被 Colab 封锁的[报告](https://github.com/googlecolab/colabtools/issues/6594)，而且命令行工具约 30 秒就断开，基本只能要到 T4。
 
-- 空闲 15 分钟关机；余量到 100 个单元提醒，到 50 个关机，低于 50 不再开机。
+1. 运行 `make colab-up`（给 ComfyUI 用则是 `make comfy-up`），它最多等 30 分钟。
+2. 用登录命令行的同一个 Google 账号打开 [Colab](https://colab.research.google.com/#create=true)，在「代码执行程序 → 更改运行时类型」里选显卡并保存，再点右上角「连接」。连上就开始扣单元。
+3. 网关发现机器后登记、安装 ComfyUI 和模型。装好之前不要关网页。
+
+网页有时给的不是所选的卡，以命令显示的为准。账号里同时有两台带显卡的机器时不接管，先在网页上关掉多余的；没有显卡的笔记本不受影响。运行命令之前就开着的机器默认不接管，因为上面可能有你自己的东西；确定不要了才加 `TAKE=1`，它最后会连同内容一起删除。接管后安装失败，机器会被关掉，免得空转扣费。机器只按 ComfyUI 的队列算忙闲，别在同一台上跑自己的笔记本。
+
+T4 实测安装约 5 分钟，512×512、3 秒一条 8.1 分钟，每小时 2.17 个单元。每小时约：T4 2.2、L4 2.8、G4 12.5、A100 13.5、H100 19 个单元。接管后由单独的用户服务 `h3-gateway-colab` 看守，网关停了也照样关机：
+
+- 空闲 30 分钟关机，不限总时长；每次可以单独指定，见下。余量到 100 个单元提醒，到 50 个关机，不够让这种卡在 50 以上再用一小时就不接管，并提示你在网页上关掉它。
 - 读不到余量超过 15 分钟就关机。本机关机或断网约半小时后，机器自己释放。
 - 不购买单元，也不用其他收费产品。
-- 官方接口按 4 小时和每天限制申请次数，所以没有空闲的卡时隔 4 分钟再问。申请中断或失败时，会按编号删掉可能已经开出来的机器。
+- 没有机器时，视频任务交给下一台；只启用了 Colab 就排队，等你连接。
 
-平时不用手动开关机。需要时：
+每次任务不同，可以在开机时说明最长开多久（`HOURS`，小时）和空闲多久关机（`IDLE`，分钟），两个都可省略，只对这一台有效：
+
+```bash
+make comfy-up HOURS=3 IDLE=60     # 最长 3 小时，或空闲 60 分钟就关
+make colab-up IDLE=10             # 不限总时长，空闲 10 分钟就关
+make colab-limits HOURS=2         # 运行中改成从现在起 2 小时后关
+make colab-limits IDLE=45         # 运行中只改空闲时间
+make colab-limits                 # 取消总时长限制
+```
+
+`HOURS` 从接管时算起，包括安装；到时间就关，正在出的片也会中断，提前 15 分钟提醒。余量停机线始终有效。默认空闲时间是 `[colab] idle_minutes`。
 
 ```bash
 make colab-usage      # 还剩多少单元
 make colab-status     # 有没有机器在跑
-make colab-up         # 提前开机，会消耗单元
+make colab-up         # 等你在网页连接机器，然后接管
 make colab-down       # 保存结果并关机；有人在用时会拒绝
 ```
+
+`h3-gateway colab up --ask` 改由网关申请，每种卡只问一次，不重试。填了 `[colab] project` 就走官方接口，还没有在真机上验证：用同一个 Google 账号[新建项目](https://console.cloud.google.com/projectcreate)，[启用 Colab API](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com)，再填项目 ID。
 
 还有 `generate`、`run`、`extend`、`release`、`probe`，见 `uv run h3-gateway colab --help`。`colab check` 给定时任务用，只输出新消息。
 
@@ -117,24 +133,20 @@ enabled = true
 [comfy]
 enabled = true
 preset = "my-preset"               # 装哪些模型和节点，默认 fl2va
-gpus = ["G4", "A100", "H100", "L4"]   # 按顺序要；默认只有 L4 和 T4
 ```
-
-把卡写进 `[comfy] gpus` 就是同意它的价格。每小时约：T4 2.2、L4 2.8、G4 12.5、A100 13.5、H100 19 个单元。
 
 预设写在 `[colab.presets.<名字>]`，`models` 用 `src/h3_gateway/data/colab.toml` 里的名字，`nodes` 是要送上去的节点目录，里面的符号链接会带上实际内容。改完运行 `make start`。
 
 ```bash
-make comfy-up         # 开机并等到能用；中途退出不影响开机
+make comfy-up         # 等你在网页连接机器，接管并等到能用
 make comfy-status     # 能不能用，不能用是为什么
 make comfy-down       # 关机；正在出片时会拒绝
 ```
 
-- **没开机时**：一律回 503，JSON 里的 `phase` 和 `error.message` 说明原因。`POST /prompt` 和 `/upload/*` 会同时触发开机，机器好了要再发一次；只看不会开机。
-- **没有空闲的卡**：最多等 `wait_gpu_minutes` 分钟，等待不消耗单元。
+- **没开机时**：一律回 503，JSON 里的 `phase` 和 `error.message` 说明原因和去哪里连接机器。任何请求都不会开机，机器好了要再发一次。
 - **机器在跑别的预设**：回 503，`phase` 是 `in_use`，不打断它。反过来，这里占着机器时，视频接口的任务交给下一台。
 - **取回大批文件**：逐帧图片这类结果不要走 `/view`，用 `uv run h3-gateway colab bring <输出目录> <本机目录>`。机器只有一条 SSH 连接，离得远时每秒只有几十 KB，取大文件还会堵住别的请求；`bring` 走 Colab 的文件接口，8 路并行，中断后再运行会接着取。
-- **关机规则和上面 Colab 一样**：队列空 15 分钟就关，机器上的文件随之消失。历史记录里列出的成品会自动存到 `var/colab/outputs/`，自定义节点另外写的文件要自己及时取回。
+- **关机规则和上面 Colab 一样**：队列空 30 分钟（或 `IDLE` 指定的时间）就关，机器上的文件随之消失。历史记录里列出的成品会自动存到 `var/colab/outputs/`，自定义节点另外写的文件要自己及时取回。
 - 节点代码在开机时送上去，改了节点要关机再开。
 
 ## 下载
