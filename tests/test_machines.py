@@ -432,6 +432,8 @@ class OnTheMac(Case):
             "def fetch(*a):\n    while True: time.sleep(.05); (Path.home() / 'h3-gateway/models').mkdir(parents=True, exist_ok=True)\n")
         lock = self.there / "tools/h3_gateway/mac.lock.json"
         lock.write_text(json.dumps(dict(files=[dict(to="a", size=1, sha256="x")])))
+        program = self.there / "tools/h3_gateway/mac.py"  # whatever is free on this computer's disk
+        program.write_text(program.read_text().replace("SPARE = 25e9", "SPARE = 0"))
         self.ssh.shell(self.ssh.python("begin"))
         self.assertTrue(self.ssh.remote("state")["setting_up"])
         ssh_setup.uninstall(self.cfg, lambda: None, lambda _: None)
