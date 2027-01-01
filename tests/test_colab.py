@@ -308,6 +308,25 @@ class Flow(unittest.TestCase):
     def test_one_that_runs_already_only_when_named(self):
         self.assertTrue(self.web(Fake(["gpu-l4-s-ase1b0-1"], balance=60), after=0, take=True)[0]["ready"])
 
+    def test_how_often_the_watcher_asks(self):
+        for works, reads, reason in ((True, 6, "闲置太久"), (False, 8, "读不到余量，无法监控费用")):
+            clock, asked = [1e9], []
+
+            def usage():
+                asked.append(clock[0])
+                if not works:
+                    raise c.Refused("offline")
+                return dict(balance=500, rate=13, machines=1, spent_today=0)
+            state = c.new_state(self.cfg, dict(balance=500, spent_today=0), "A100", "fl2va", "a", None, 30, True)
+            c.write("state.json", state | dict(phase="ready", endpoint="gpu-a", started=1e9, last_busy=1e9, usage_at=1e9))
+            with mock.patch.object(c.time, "time", lambda: clock[0]), mock.patch.object(c.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)), \
+                    mock.patch.object(c.subprocess, "Popen"), mock.patch.object(c, "master_command"), mock.patch.object(c, "remote"), \
+                    mock.patch.object(c, "colab_path"), mock.patch.object(c, "control_path"), mock.patch.object(c, "usage", usage), \
+                    mock.patch.object(c, "ours", return_value=(True, 1)), mock.patch.object(c, "stop_machine") as stop:
+                c.watch(self.cfg)
+            self.assertEqual(stop.call_args.args[1], reason)
+            self.assertIn(len(asked), (reads, reads + 1))
+
     def test_is_it_still_there(self):
         rows = ("[h3] gpu-a | Hardware: A100 | Shape: Standard | Variant: GPU\n", "[?] m-s | Hardware: CPU | Shape: Standard | Variant: DEFAULT\n",
                 "[?] gpu-b | Hardware: T4 | Shape: Standard | Variant: GPU\n")

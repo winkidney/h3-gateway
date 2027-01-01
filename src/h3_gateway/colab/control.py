@@ -43,7 +43,9 @@ HEARTBEAT_STALE = 1800  # the machine releases itself after this long without us
 LONG_JOB = 7200         # tell the user when one job runs this long: a stuck one never counts as idle
 CLEAN_UP = 150          # for a broken-off request to end and delete its machine
 WEB = "https://colab.research.google.com/#create=true"  # a new notebook
-WEB_PAUSE = 15          # between looks for the machine the user connects there
+WEB_PAUSE = 30          # between looks for the machine the user connects there
+USAGE_PAUSE = 300       # between looks at the balance while a machine runs
+USAGE_RETRY = 120       # after one that failed, so that a few misses do not end the machine (USAGE_BLIND)
 USAGE_BLIND = 900       # stop when the balance could not be read for this long
 
 
@@ -890,11 +892,12 @@ def watch(cfg):
                 remote(f"echo {state['deadline'] or 'inf'} > /content/.heartbeat", timeout=20)
             next_beat = now + 60
         if now >= next_usage:
-            next_usage = now + 120
+            next_usage = now + USAGE_PAUSE
             try:
                 seen = usage()
             except Refused as e:
                 say(str(e))
+                next_usage = now + USAGE_RETRY
             else:
                 there, share = ours(state, seen)  # Colab only tells the sum of all machines
                 state = update(lambda s: s.update(
